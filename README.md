@@ -9,7 +9,18 @@
 
 > *Português:* A **Deixa** transcreve sua call localmente (Whisper Large v3 Turbo), consulta suas notas/Obsidian sem mandar dados privados para a nuvem, lê prints por OCR offline e gera insights, perguntas táticas e diagramas SVG limpos para mostrar durante a reunião.
 
-![Deixa 0.3.0 — 14-second walkthrough: local Whisper + Gemma 4 call overlay, offline Apple Vision OCR, secure dual-engine, and pure-SVG clean stage window](docs/media/deixa-demo.gif)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/deixa-040-en-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/deixa-040-en-light.png">
+  <img alt="Deixa v0.4.0 — English UI with 1-click offline sample call in RAM, cited local answers, calibrated Radar, and pure-SVG pipeline diagram" src="docs/media/deixa-040-en-dark.png">
+</picture>
+
+<details>
+<summary>Watch the 14-second walkthrough GIF (local Whisper + Gemma 4, offline OCR, Clean SVG Window)</summary>
+
+![Deixa 14-second walkthrough: local Whisper + Gemma 4 call overlay, offline Apple Vision OCR, secure dual-engine, and pure-SVG clean stage window](docs/media/deixa-demo.gif)
+
+</details>
 
 ---
 
@@ -32,9 +43,9 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
-## What Ships in v0.3.1
+## What Ships in v0.4.0
 
-> **Maintenance highlights (`v0.3.1`):** explicit disk-persistence & retention disclosure for agent handoffs (`README.md`, `SECURITY.md`, and live preview UI), mod-11 CPF/CNPJ redaction in `src/egress-guard.js`, `deepseek-flash` low-latency preset (`reasoningEffort: 'none'`), Node 22 LTS + 26 test parity, and native macOS **About / GitHub / Report Issue** menu actions.
+> **Highlights (`v0.4.0`):** full **English (`en`) & Portuguese (`pt-BR`)** UI, prompts, English grounding refusal detection (`NONE`/`No basis:`), exported minutes, and native macOS menus (auto-detected via `Locale.preferredLanguages` with live `EN / PT` toggle); **1-click Offline Sample Call** in RAM (try Transcript, `⌘K`, Radar, Topic Cards, cited answers, and pure-SVG diagrams in 10 seconds with **zero Ollama**); Apple Silicon **8/16/24 GB RAM guide** + [Ollama troubleshooting](docs/OLLAMA_TROUBLESHOOTING.md) (PR `#12`); `491` tests passing on Node 22 LTS & 26.
 
 ### 1. Secure Dual-Engine (`Local Gemma 4` default + `DeepSeek` opt-in for public calls)
 - Every session starts **100% local** using `gemma4:12b-it-qat` on a dedicated Ollama lane (`127.0.0.1:11435`) with full access to your local notes and `knowledge/confidencial/`.
