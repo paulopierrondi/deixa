@@ -5,6 +5,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 
 const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/features-ui.js': ['features-ui.js', 'text/javascript; charset=utf-8'],
   '/meeting-ui.js': ['meeting-ui.js', 'text/javascript; charset=utf-8'], '/styles.css': ['styles.css', 'text/css; charset=utf-8'] };
 
@@ -180,6 +181,8 @@ export function createApp({ runtime, root, instanceId = '' }) {
       '/api/stop': [{}, () => runtime.stop()],
       '/api/asr/restart': [{}, () => runtime.restartAsr()],
       '/api/session/discard': [{}, () => runtime.discard()],
+      '/api/locale': [{ locale: { type: 'string', max: 16 } }, () => runtime.setLocale(payload.locale)],
+      '/api/demo-session': [{ locale: { type: 'string', max: 16, optional: true } }, () => runtime.loadDemoSession(payload.locale)],
       '/api/session/policy': [{ confirmed: { type: 'boolean', optional: true }, dataClass: { type: 'string', max: 20, optional: true }, sessionId: { type: 'string', max: 64, optional: true }, sessionEpoch: { type: 'number', optional: true }, engine: { type: 'string', max: 20, optional: true } }, () => runtime.consent(payload)],
       '/api/session/features': [{ autoAnswer: { type: 'boolean', optional: true }, insights: { type: 'boolean', optional: true }, liveContext: { type: 'boolean', optional: true }, steering: { type: 'boolean', optional: true }, mode: { type: 'string', max: 20, optional: true } }, () => runtime.setFeatures(payload)],
       '/api/autopilot': [{ enabled: { type: 'boolean' } }, () => runtime.setPilot(payload.enabled)],

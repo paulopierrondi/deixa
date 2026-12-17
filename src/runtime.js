@@ -32,6 +32,8 @@ import { MeetingSession, abortable } from './session.js';
 import { ECHO_DEFAULTS, isEcho } from './echo.js';
 import { HttpError } from './http-app.js';
 import { captureExitFailure, startFailure } from './failures.js';
+import { defaultLocale, msg, normalizeLocale } from './i18n.js';
+import { buildDemoSession } from './demo-session.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -55,6 +57,8 @@ class MeetingRuntime extends EventEmitter {
     super();
     new EgressPolicy().assert('asr', config.asr.url);
     this.config = config;
+    this.locale = config.locale ? normalizeLocale(config.locale, 'en') : defaultLocale(process.env);
+    this.demoMode = false;
     this.policy = new EgressPolicy();
     this.session = new MeetingSession({}, { echo: config.echo });
     this.capture = adapters.capture ?? new AudioCapture(config.capture);
@@ -79,15 +83,17 @@ class MeetingRuntime extends EventEmitter {
 
   initEngines(config, adapters) {
     this.engine = this.createEngine(config, adapters);
-    this.copilot = new Copilot(config.copilot, this.knowledge, { policy: this.policy, provider: this.engine, lane: this.lane });
+    const getLocale = () => this.locale;
+    this.copilot = new Copilot(config.copilot, this.knowledge, { policy: this.policy, provider: this.engine, lane: this.lane, getLocale });
     this.insights = new InsightEngine(config.insights, this.engine, this.knowledge, {
       getKnowledge: () => this.activeKnowledge(),
       getContext: () => this.context.snapshot(),
       getAttachments: () => this.attachments.contextItems(null, { remote: this.engine.isRemoteActive() }),
       isRichMode: () => this.engine.isRemoteActive(),
+      getLocale,
     });
-    this.steering = new SteeringEngine(config.steering ?? {}, this.engine, () => this.activeKnowledge());
-    this.visuals = new VisualEngine(this.engine);
+    this.steering = new SteeringEngine(config.steering ?? {}, this.engine, () => this.activeKnowledge(), { getLocale });
+    this.visuals = new VisualEngine(this.engine, { getLocale });
   }
 
   initAssistants(config, adapters) {
@@ -128,13 +134,13 @@ class MeetingRuntime extends EventEmitter {
   onEngineEvent(kind, detail) {
     if (kind !== 'fallback') return;
     const messages = {
-      sensitive_term: 'Conteúdo sensível detectado — processado localmente por segurança.',
-      confidential_source: 'Base confidencial protegida — processado localmente.',
-      vision_local: 'Print analisado localmente (privacidade e visão local).',
-      remote_error: `DeepSeek indisponível — modelo local assumiu (pausa de ${detail.cooldownSec ?? 45} s).`,
+      sensitive_term: msg(this.locale, 'fallbackSensitive'),
+      confidential_source: msg(this.locale, 'fallbackConfidential'),
+      vision_local: msg(this.locale, 'fallbackVision'),
+      remote_error: msg(this.locale, 'fallbackRemoteError', detail.cooldownSec ?? 45),
     };
-    const msg = messages[detail?.reason];
-    if (msg) this.send('log', { level: 'info', message: msg });
+    const msgText = messages[detail?.reason];
+    if (msgText) this.send('log', { level: 'info', message: msgText });
     this.sendStatus();
   }
 
@@ -189,7 +195,7 @@ class MeetingRuntime extends EventEmitter {
     });
     this.session.on('status', () => this.sendStatus());
     // O aviso forte ("A transcrição parou") vem do status; aqui só a primeira falha da sequência.
-    this.session.on('asr:error', () => { if (this.session.asrStreak === 1) this.log('Falha na transcrição de um trecho; tentando o próximo.'); });
+    this.session.on('asr:error', () => { if (this.session.asrStreak === 1) this.log(msg(this.locale, 'asrErrorFirst')); });
     this.session.on('reset', data => { this.liveContext?.forget(); this.send('reset', data); });
     this.session.on('retract', data => { this.liveContext?.retract(data.ids); this.send('retract', data); });
     this.insights.on('insight', data => {
@@ -203,9 +209,9 @@ class MeetingRuntime extends EventEmitter {
       if (proposed) { this.send('context:state', this.context.snapshot(this.readinessMetrics())); this.sendStatus(); }
     });
     this.insights.on('briefing', card => { this.session.stats.briefings++; this.send('briefing', card); this.sendStatus(); });
-    this.insights.on('error', error => { this.session.stats.insightErrors++; this.log(error?.message || 'Análise indisponível.', 'radar'); });
+    this.insights.on('error', error => { this.session.stats.insightErrors++; this.log(error?.message || msg(this.locale, 'insightUnavailable'), 'radar'); });
     this.steering.on('steer', payload => { this.send('steer', payload); this.sendStatus(); });
-    this.steering.on('error', () => { this.log('Não consegui atualizar o movimento de condução agora.', 'radar'); });
+    this.steering.on('error', () => { this.log(msg(this.locale, 'steerUnavailable'), 'radar'); });
   }
 
   /** Helper de captura caiu: permissão negada vira aviso persistente com atalho para os Ajustes. */
@@ -266,6 +272,7 @@ class MeetingRuntime extends EventEmitter {
   status() {
     const cfg = this.config;
     return { sessionId: this.session.id, phase: this.session.phase, capturing: this.session.capturing,
+      locale: this.locale, demo: this.demoMode,
       autopilot: { enabled: this.pilot.pilot.enabled, message: this.pilotMessage },
       asr: { vocabulary: { curated: this.asrVocabulary.curated, automatic: this.asrVocabulary.automatic, chars: this.asrVocabulary.chars } },
       liveContext: { enabled: this.features.liveContext, minScore: this.liveContext.limits.minScore },
@@ -287,6 +294,67 @@ class MeetingRuntime extends EventEmitter {
         captureSystem: cfg.capture.system, captureMic: cfg.capture.mic } };
   }
 
+  setLocale(raw) {
+    const next = normalizeLocale(raw, this.locale);
+    if (next !== this.locale) {
+      this.locale = next;
+      this.sendStatus();
+    }
+    return { locale: this.locale };
+  }
+
+  /**
+   * Loads a synthetic, zero-PII sample call strictly in RAM (`capturing=false`, `phase='review'`).
+   * Never touches disk or audio capture; lets users inspect Transcript, Cmd+K, Radar,
+   * Topic Cards, Cited Answers, Clean SVG Stage, and Markdown export without Ollama.
+   */
+  loadDemoSession(requestedLocale) {
+    if (this.session.capturing || this.preparation) {
+      throw new HttpError(409, msg(this.locale, 'demoActiveCaptureError'), 'capture_active');
+    }
+    if (requestedLocale) this.locale = normalizeLocale(requestedLocale, this.locale);
+    this.stopCapture({ discard: true });
+    this.session.begin();
+    this.session.phase = 'review';
+    this.demoMode = true;
+    const demo = buildDemoSession(this.locale, Date.now(), this.session.id);
+    this.context.update({ theme: demo.theme, goal: demo.goal });
+    this.send('context:state', this.context.snapshot(this.readinessMetrics()));
+    this.send('status', { ...this.status(), startedAt: demo.transcript[0]?.at ?? null });
+    for (const entry of demo.transcript) this.session.addTranscript(entry);
+    this.insights.state = demo.state;
+    this.insights.briefings = demo.briefings;
+    this.session.stats.insightRuns = 1;
+    this.session.stats.briefings = demo.briefings.length;
+    this.send('insight', { state: publicState(this.insights.state) });
+    for (const card of demo.briefings) this.send('briefing', card);
+    this.visuals.items = [demo.visual];
+    this.send('visual', demo.visual);
+    this.session.recordAnswer(demo.answer);
+    this.send('answer:start', {
+      id: demo.answer.id,
+      question: demo.answer.question,
+      trigger: 'manual',
+      action: demo.answer.action,
+      sessionId: this.session.id,
+      segmentId: demo.answer.segmentId,
+      segmentAt: demo.answer.segmentAt,
+      preview: [],
+    });
+    this.send('answer:delta', { id: demo.answer.id, delta: demo.answer.text });
+    this.send('answer:end', {
+      id: demo.answer.id,
+      action: demo.answer.action,
+      sources: demo.answer.sources,
+      evidence: [],
+      coverage: demo.answer.coverage,
+      usage: {},
+      engine: demo.answer.engine,
+    });
+    this.sendStatus();
+    return { demo: true, locale: this.locale, sessionId: this.session.id, transcriptEntries: demo.transcript.length };
+  }
+
   transcript() { return { sessionId: this.session.id, transcript: [...this.session.transcript], answers: [...this.session.answers] }; }
   /**
    * Ata e export de respostas: Markdown montado em memoria e devolvido ao
@@ -296,9 +364,9 @@ class MeetingRuntime extends EventEmitter {
     const { transcript, answers } = this.session;
     const steering = [this.steering.current, ...this.steering.history].filter(Boolean);
     const markdown = kind === 'respostas'
-      ? buildAnswersExport({ answers, transcript })
-      : buildMinutes({ state: this.insights.state, transcript, answers, briefings: this.insights.briefings, steering });
-    const filename = minutesFilename(transcript[0]?.at ?? Date.now()).replace('ata-', kind === 'respostas' ? 'respostas-' : 'ata-');
+      ? buildAnswersExport({ answers, transcript, locale: this.locale })
+      : buildMinutes({ state: this.insights.state, transcript, answers, briefings: this.insights.briefings, steering, locale: this.locale });
+    const filename = minutesFilename(transcript[0]?.at ?? Date.now(), { locale: this.locale, kind });
     return { markdown, filename };
   }
 
@@ -524,6 +592,7 @@ class MeetingRuntime extends EventEmitter {
     if (this.session.capturing) return Promise.resolve({ started: false });
     if (this.preparation) return this.preparation.promise;
     this.session.begin();
+    this.demoMode = false;
     this.manualBrief = false;
     this.policy.reset();
     this.engine.resetSession();
@@ -612,6 +681,7 @@ class MeetingRuntime extends EventEmitter {
     this.whisper.stop(); // Only an owned whisper process is terminated.
     this.lane?.stop(); // Fim da reuniao: o modelo dedicado sai da memoria.
     if (discard) {
+      this.demoMode = false;
       this.insights.reset();
       this.steering.reset();
       this.attachments.reset();
@@ -722,9 +792,13 @@ class MeetingRuntime extends EventEmitter {
     const selection = this.resolveSelection(opts.selectedIds, opts.selectedText);
     const action = ['answer', 'insight', 'rebut', 'summarize', 'custom'].includes(opts.action) ? opts.action : 'answer';
     const lastRemote = [...this.session.transcript].reverse().find(entry => entry.speaker === 'remote');
-    const defaults = { insight: 'Insight tático sobre o ponto selecionado', rebut: 'Como rebater / responder a esta objeção', summarize: 'Resumir o que foi alinhado até aqui' };
+    const defaults = {
+      insight: msg(this.locale, 'defaultAskInsight'),
+      rebut: msg(this.locale, 'defaultAskRebut'),
+      summarize: msg(this.locale, 'defaultAskSummarize'),
+    };
     const question = raw.trim() || selection?.text?.split('\n')[0]?.slice(0, 240) || defaults[action] || lastRemote?.text;
-    if (!question) throw new HttpError(400, 'Informe uma pergunta, selecione um trecho ou transcreva uma fala.');
+    if (!question) throw new HttpError(400, msg(this.locale, 'askEmptyError'));
     void this.runAnswer({
       question,
       trigger: 'manual',
@@ -792,15 +866,15 @@ class MeetingRuntime extends EventEmitter {
 
   async brief(input) {
     const topic = input.trim();
-    if (!topic) throw new HttpError(400, 'Informe o assunto.');
-    if (this.manualBrief) throw new HttpError(409, 'Já estou preparando um cartão. Espere terminar.', 'busy');
+    if (!topic) throw new HttpError(400, msg(this.locale, 'briefEmptyError'));
+    if (this.manualBrief) throw new HttpError(409, msg(this.locale, 'briefBusyError'), 'busy');
     const epoch = this.session.epoch;
     this.manualBrief = true;
     let card = null;
     try { card = await this.insights.brief({ label: topic, kind: 'tecnico' }, this.session.transcript.slice(-this.config.insights.windowSegments), { force: true }); }
     finally { if (epoch === this.session.epoch) this.manualBrief = false; }
     // Sem cartão (modelo fora do ar, cancelado ou fila cheia): o cliente precisa saber para não apagar o assunto digitado.
-    if (!card) throw new HttpError(502, 'Não consegui preparar este cartão. Tente de novo.', 'brief_failed');
+    if (!card) throw new HttpError(502, msg(this.locale, 'briefFailedError'), 'brief_failed');
     return { prepared: true };
   }
 }

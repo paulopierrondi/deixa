@@ -5,6 +5,13 @@ import {
   radarPlaceholders, resumeLabel, saveBaseView, saveErrorMessage, savedMessage, shortcutAction, showNewCardNotice, splitAnswer, statusLine, stripCitations, toggleView, transcriptEmptyText, answerDoneLabel,
 } from './meeting-ui.js';
 import { initDeixaFeatures } from './features-ui.js';
+import {
+  EN_SNIPPETS, applyDomLocale, formatActionTagUi, formatAnswerDoneUi, formatAnswerPlaceholderUi,
+  formatAutopilotUi, formatCollapseUi, formatContextSectionUi, formatExportHintsUi, formatFooterUi,
+  formatInsightGroupsUi, formatInsightsSummaryUi, formatKbEmptyUi, formatOwnerUi, formatRadarMetaUi,
+  formatRadarPlaceholdersUi, formatResumeUi, formatSaveBaseUi, formatStatusUi, formatToggleUi,
+  formatTranscriptEmptyUi, formatWhoUi, normalizeUiLocale,
+} from './i18n.js';
 
 const bridge = createBridge();
 
@@ -32,6 +39,9 @@ const elements = {
   insightsSection: document.getElementById('insights-section'),
   collapseCards: document.getElementById('collapse-cards'),
   transcriptEmpty: document.getElementById('transcript-empty'),
+  demoEmpty: document.getElementById('demo-empty'),
+  demoLoad: document.getElementById('demo-load'),
+  localeToggle: document.getElementById('locale-toggle'),
   resumeFollow: document.getElementById('resume-follow'),
   reviewBanner: document.getElementById('review-banner'),
   reviewCopy: document.getElementById('review-copy'),
@@ -75,6 +85,9 @@ let answerRaw = '';
 const TOGGLE_SETTLE_MS = 4000;
 let startedAt = 0;
 let lastState = null;
+let uiLocale = 'pt-BR';
+const isEn = () => uiLocale === 'en';
+let demoPending = false;
 let stoppedAt = -Infinity;
 // Marca da última exportação (cópia ou download): o app nativo só avisa ao fechar o que não foi salvo.
 let exported = null;
@@ -129,7 +142,7 @@ function markExported() {
 
 /** Botão principal e [Cancelar] seguem a fase do servidor (preparando, capturando, parado). */
 function renderControls(state) {
-  const view = toggleView(state);
+  const view = formatToggleUi(toggleView(state), uiLocale);
   elements.toggle.textContent = view.label;
   elements.toggle.disabled = view.disabled;
   elements.toggle.classList.toggle('active', view.active);
@@ -171,16 +184,17 @@ function renderFeatures(state) {
 function answerPlaceholderNode(state) {
   const note = document.createElement('p');
   note.className = 'placeholder';
-  note.dataset.mode = featureView(state).autoAnswer ? 'on' : 'off';
+  note.dataset.mode = `${featureView(state).autoAnswer ? 'on' : 'off'}:${uiLocale}`;
   const keys = [document.createElement('kbd'), document.createElement('kbd')];
   [keys[0].textContent, keys[1].textContent] = ['⌘', '↵'];
-  note.append(`${answerPlaceholder(state)} `, ...keys, ` ${ASK_SHORTCUT_HINT}`);
+  const copy = formatAnswerPlaceholderUi(state, answerPlaceholder(state), uiLocale);
+  note.append(`${copy.lead} `, ...keys, ` ${isEn() ? copy.hint : ASK_SHORTCUT_HINT}`);
   return note;
 }
 
 function renderAnswerPlaceholder(state) {
   if (activeAnswerId || elements.answer.querySelector('.body')) return;
-  const mode = featureView(state).autoAnswer ? 'on' : 'off';
+  const mode = `${featureView(state).autoAnswer ? 'on' : 'off'}:${uiLocale}`;
   if (elements.answer.querySelector('.placeholder')?.dataset.mode === mode) return;
   elements.answer.replaceChildren(answerPlaceholderNode(state));
 }
@@ -194,13 +208,13 @@ function briefingsPlaceholder() {
 
 /** Textos vazios do radar seguem o interruptor: ligado promete cartões, desligado diz como ligar. */
 function renderRadarPlaceholders(state) {
-  radarText = radarPlaceholders(state);
+  radarText = formatRadarPlaceholdersUi(state, radarPlaceholders(state), uiLocale);
   if (briefingCount === 0) elements.briefings.querySelector('.placeholder')?.replaceChildren(radarText.briefings);
   elements.insights.querySelector(':scope > .placeholder')?.replaceChildren(radarText.insights);
 }
 
 function renderKbEmpty(state) {
-  const empty = kbEmptyView(state, { native: bridge.available });
+  const empty = state?.demo ? null : formatKbEmptyUi(kbEmptyView(state, { native: bridge.available }), { native: bridge.available }, uiLocale);
   elements.kbEmpty.hidden = !empty;
   if (!empty) return;
   elements.kbEmptyTitle.textContent = empty.title;
@@ -209,14 +223,28 @@ function renderKbEmpty(state) {
   elements.kbOpen.hidden = !bridge.available;
 }
 
+function syncLocale(nextRaw) {
+  const next = normalizeUiLocale(nextRaw);
+  if (next === uiLocale) return;
+  uiLocale = next;
+  applyDomLocale(document, uiLocale);
+  for (const line of elements.transcript.querySelectorAll('.line')) {
+    const who = line.querySelector('.who');
+    if (who) who.textContent = formatWhoUi(line.classList.contains('me') ? 'me' : 'remote', uiLocale);
+  }
+  syncCollapse();
+  if (lastState?.insights) renderInsights(lastState.insights);
+}
+
 function renderStatus(state) {
   if (capturing && !state.capturing) stoppedAt = performance.now();
+  if (state.locale) syncLocale(state.locale);
   lastState = state;
   capturing = state.capturing;
   elements.reviewBanner.hidden = !isReview(state);
   syncNative(state);
   autopilotEnabled = Boolean(state.autopilot?.enabled);
-  elements.autopilot.textContent = `Piloto automático: ${autopilotEnabled ? 'ligado' : 'desligado'}`;
+  elements.autopilot.textContent = formatAutopilotUi(autopilotEnabled, uiLocale);
   elements.autopilot.setAttribute('aria-pressed', String(autopilotEnabled));
   const pilotMessage = state.autopilot?.message ?? '';
   if (pilotMessage && pilotMessage !== lastPilotMessage) notify({ level: 'error', message: pilotMessage });
@@ -224,11 +252,11 @@ function renderStatus(state) {
   syncTranscriptEmpty();
   renderControls(state);
   elements.liveDot.classList.toggle('live', capturing);
-  elements.status.textContent = statusLine(state);
+  elements.status.textContent = formatStatusUi(state, statusLine(state), uiLocale);
   elements.status.title = elements.status.textContent;
   syncStateAlerts(state);
   closeStaleAnswer(state);
-  elements.radarMeta.textContent = radarMetaLine(state);
+  elements.radarMeta.textContent = formatRadarMetaUi(state, radarMetaLine(state), uiLocale);
   renderKbEmpty(state);
   syncExports();
   renderFeatures(state);
@@ -236,14 +264,14 @@ function renderStatus(state) {
   renderAgentChrome();
   renderAnswerPlaceholder(state);
   renderRadarPlaceholders(state);
-  elements.configLine.textContent = footerLine(state);
+  elements.configLine.textContent = formatFooterUi(state, footerLine(state), uiLocale);
   renderSave();
   features?.onStatus(state);
 }
 
 /** Rótulo e estado do "Salvar na base" saem do estado do servidor; aria-disabled mantém o foco no botão. */
 function renderSave() {
-  const view = saveBaseView(lastState, { pending: savePending, savedSession });
+  const view = formatSaveBaseUi(saveBaseView(lastState, { pending: savePending, savedSession }), uiLocale);
   elements.reviewSave.textContent = view.label;
   elements.reviewSave.setAttribute('aria-busy', String(view.busy));
   if (view.busy) elements.reviewSave.setAttribute('aria-disabled', 'true');
@@ -291,7 +319,7 @@ function showPartial(partial) {
     draft.setAttribute('aria-hidden', 'true');
     const who = document.createElement('span');
     who.className = 'who';
-    who.textContent = partial.speaker === 'me' ? 'eu' : 'eles';
+    who.textContent = formatWhoUi(partial.speaker, uiLocale);
     const text = document.createElement('span');
     text.className = 'text';
     draft.append(who, text);
@@ -307,7 +335,10 @@ function showPartial(partial) {
 function syncTranscriptEmpty() {
   const hasLines = elements.transcript.querySelector('.line') !== null;
   elements.transcriptEmpty.hidden = hasLines;
-  if (!hasLines && lastState) elements.transcriptEmpty.textContent = transcriptEmptyText(lastState);
+  elements.demoEmpty.hidden = hasLines || capturing || lastState?.phase === 'preparing';
+  if (!hasLines && lastState) {
+    elements.transcriptEmpty.textContent = formatTranscriptEmptyUi(lastState, transcriptEmptyText(lastState), uiLocale);
+  }
 }
 
 /** Estado único do acompanhamento: caixa, botão [Ir para recentes (N)] e contador andam juntos. */
@@ -319,7 +350,7 @@ function setFollow(on, { scroll = on } = {}) {
     for (const line of elements.transcript.querySelectorAll('[data-unread]')) delete line.dataset.unread;
     if (scroll) elements.transcript.scrollTop = elements.transcript.scrollHeight;
   }
-  elements.resumeFollow.textContent = resumeLabel(unread);
+  elements.resumeFollow.textContent = formatResumeUi(unread, resumeLabel(unread), uiLocale);
 }
 function retractLines(ids) {
   for (const id of ids) {
@@ -345,7 +376,7 @@ function addTranscript(entry) {
   line.dataset.id = entry.id;
   const who = document.createElement('span');
   who.className = 'who';
-  who.textContent = entry.speaker === 'me' ? 'eu' : 'eles';
+  who.textContent = formatWhoUi(entry.speaker, uiLocale);
   const text = document.createElement('span');
   text.className = 'text';
   text.textContent = entry.text;
@@ -393,9 +424,10 @@ async function copiar(texto, botao, rotulo) {
     await copyText(texto, { bridge, clipboard: navigator.clipboard });
     botao.setAttribute('aria-live', 'polite');
     botao.textContent = '✓ copiado';
+    if (isEn()) botao.textContent = EN_SNIPPETS.copied;
     copiado = true;
   } catch {
-    notify({ level: 'error', message: 'Não foi possível copiar.' });
+    notify({ level: 'error', message: isEn() ? 'Could not copy to clipboard.' : 'Não foi possível copiar.' });
   }
   setTimeout(() => { botao.textContent = rotulo; }, 1400);
   return copiado;
@@ -448,7 +480,11 @@ function setCollapsed(article, collapsed) {
 /** O rótulo de "encolher tudo" sempre sai do estado real dos cartões. */
 function syncCollapse() {
   const list = cards();
-  elements.collapseCards.textContent = collapseLabel(list.map((card) => card.classList.contains('encolhido')));
+  elements.collapseCards.textContent = formatCollapseUi(
+    list.map((card) => card.classList.contains('encolhido')),
+    collapseLabel(list.map((card) => card.classList.contains('encolhido'))),
+    uiLocale,
+  );
   elements.collapseCards.disabled = list.length === 0;
 }
 
@@ -485,12 +521,13 @@ function setAvailable(node, available, hint) {
 }
 function syncExports() {
   const view = exportView(lastState);
+  const hints = formatExportHintsUi(uiLocale, EXPORT_HINTS);
   const hasAnswer = Boolean(elements.answer.querySelector('.body')?.textContent.trim());
-  setAvailable(elements.copyTranscript, view.transcript, EXPORT_HINTS.transcript);
-  setAvailable(elements.copyAnswer, view.answers || hasAnswer, EXPORT_HINTS.answer);
-  setAvailable(elements.exportAnswers, view.answers, EXPORT_HINTS.answers);
+  setAvailable(elements.copyTranscript, view.transcript, hints.transcript);
+  setAvailable(elements.copyAnswer, view.answers || hasAnswer, hints.answer);
+  setAvailable(elements.exportAnswers, view.answers, hints.answers);
   for (const node of [elements.copyMinutes, elements.downloadMinutes, elements.reviewCopy, elements.reviewDownload]) {
-    setAvailable(node, view.minutes, EXPORT_HINTS.minutes);
+    setAvailable(node, view.minutes, hints.minutes);
   }
 }
 
@@ -500,7 +537,7 @@ function previewBlock(preview) {
   box.className = 'preview';
   const label = document.createElement('div');
   label.className = 'preview-label';
-  label.textContent = 'da sua base, agora:';
+  label.textContent = isEn() ? EN_SNIPPETS.previewNow : 'da sua base, agora:';
   box.append(label);
   for (const trecho of preview) {
     const item = document.createElement('div');
@@ -526,7 +563,7 @@ function previousBlock({ question, text }) {
   const box = document.createElement('details');
   box.className = 'previous';
   const summary = document.createElement('summary');
-  summary.textContent = 'Resposta anterior';
+  summary.textContent = isEn() ? EN_SNIPPETS.previousAnswer : 'Resposta anterior';
   const body = document.createElement('div');
   body.className = 'previous-body';
   if (question) {
@@ -559,8 +596,8 @@ function startAnswer({ id, question, trigger, action, preview, segmentId, segmen
 
   const heading = document.createElement('div');
   heading.className = 'question';
-  const tag = actionTagLabel(action);
-  const prefix = trigger === 'auto' ? 'Detectado' : (tag || 'Você perguntou');
+  const tag = formatActionTagUi(actionTagLabel(action), uiLocale);
+  const prefix = trigger === 'auto' ? (isEn() ? EN_SNIPPETS.detected : 'Detectado') : (tag || (isEn() ? EN_SNIPPETS.youAsked : 'Você perguntou'));
   heading.textContent = `${prefix}: ${question}`;
   heading.title = question;
   answerBadges = document.createElement('div');
@@ -648,7 +685,8 @@ function endAnswer(payload) {
     elements.answerMeta.textContent = outcome.meta;
     return;
   }
-  elements.answerMeta.textContent = answerDoneLabel((performance.now() - startedAt) / 1000);
+  const elapsedSec = (performance.now() - startedAt) / 1000;
+  elements.answerMeta.textContent = formatAnswerDoneUi(elapsedSec, answerDoneLabel(elapsedSec), uiLocale);
   const output = payload.usage?.output;
   if (output) elements.answerMeta.title = `${output} tokens de saída${payload.usage.cacheRead ? `, ${payload.usage.cacheRead} reaproveitados` : ''}`;
   if (answerBadges?.isConnected) {
@@ -657,13 +695,15 @@ function endAnswer(payload) {
     eng.textContent = engineTagLabel(payload.engine, payload.fallbackReason);
     const prov = document.createElement('span');
     prov.className = 'pill';
-    prov.textContent = payload.sources?.length ? 'Da sua base' : 'Análise IA';
+    prov.textContent = payload.sources?.length
+      ? (isEn() ? EN_SNIPPETS.fromBase : 'Da sua base')
+      : (isEn() ? EN_SNIPPETS.aiAnalysis : 'Análise IA');
     answerBadges.append(eng, prov);
   }
   if (payload.sources?.length) {
     const sources = document.createElement('div');
     sources.className = 'sources';
-    sources.textContent = `base: ${[...new Set(payload.sources)].join(', ')}`;
+    sources.textContent = `${isEn() ? 'source' : 'base'}: ${[...new Set(payload.sources)].join(', ')}`;
     appendAnswerPart(sources);
   }
 }
@@ -680,7 +720,7 @@ function topicChips(topics) {
   group.className = 'insight-group';
   const label = document.createElement('div');
   label.className = 'label';
-  label.textContent = 'Assuntos em jogo';
+  label.textContent = isEn() ? EN_SNIPPETS.topicsInPlay : 'Assuntos em jogo';
   const chips = document.createElement('div');
   chips.className = 'chips';
   for (const topic of topics) {
@@ -730,7 +770,7 @@ function insightGroup(title, items, field) {
       const owner = document.createElement('span');
       owner.className = 'owner';
       const due = item.due ? `, ${item.due}` : '';
-      owner.textContent = ` — ${item.owner}${due}`;
+      owner.textContent = ` — ${formatOwnerUi(item.owner, uiLocale)}${due}`;
       li.append(owner);
     }
     const tools = document.createElement('span');
@@ -773,7 +813,7 @@ function insightGroup(title, items, field) {
 function renderInsights(state) {
   const blocks = [];
   if (state.topics?.length) blocks.push(topicChips(state.topics));
-  for (const [field, title] of INSIGHT_GROUPS) {
+  for (const [field, title] of formatInsightGroupsUi(uiLocale, INSIGHT_GROUPS)) {
     const items = state[field] ?? [];
     if (items.length > 0) blocks.push(insightGroup(title, items, field));
   }
@@ -785,9 +825,11 @@ function renderInsights(state) {
     blocks.push(placeholder);
   }
   elements.insights.replaceChildren(...blocks);
-  const summary = insightsSummary(state);
+  const summary = formatInsightsSummaryUi(state, insightsSummary(state), uiLocale);
   elements.insightsSummary.hidden = !summary;
-  elements.insightsSummary.textContent = summary ? `O que a reunião já produziu: ${summary} ↓` : '';
+  elements.insightsSummary.textContent = summary
+    ? `${isEn() ? 'What this meeting produced' : 'O que a reunião já produziu'}: ${summary} ↓`
+    : '';
   features?.onInsightsRendered(state);
 }
 
@@ -818,13 +860,13 @@ elements.insightsSummary.addEventListener('click', () => {
 
 /** Seção "Contexto agora": estados (desligado, base vazia, aguardando) e a lista; itens reaproveitam o nó para a rolagem não pular. */
 function renderContext() {
-  let view = contextSectionView(lastState, contextItems.length);
+  let view = formatContextSectionUi(contextSectionView(lastState, contextItems.length), uiLocale);
   if (view.mode === 'off' && contextItems.length > 0) {
     // Interruptor desligado: os itens antigos não voltam como se fossem atuais nem vão para o agente.
     contextItems = [];
     contextOpen.clear();
     contextExpanded = false;
-    view = contextSectionView(lastState, 0);
+    view = formatContextSectionUi(contextSectionView(lastState, 0), uiLocale);
   }
   elements.contextText.hidden = view.mode === 'items';
   elements.contextText.textContent = view.text;
@@ -966,15 +1008,16 @@ function briefingNode(card, collapsed) {
     const badge = document.createElement('span');
     badge.className = 'badge';
     badge.textContent = 'sem fonte na sua base';
+    if (isEn()) badge.textContent = EN_SNIPPETS.ungrounded;
     toggle.append(badge);
   }
   toggle.addEventListener('click', () => { setCollapsed(article, !article.classList.contains('encolhido')); syncCollapse(); });
   const copiarCartao = document.createElement('button');
   copiarCartao.type = 'button';
   copiarCartao.className = 'copy';
-  copiarCartao.textContent = 'copiar';
-  copiarCartao.title = 'Copiar o texto do cartão (sem selo, rótulo nem marca de arquivo)';
-  copiarCartao.addEventListener('click', () => { void copiar(stripCitations(textoDoCartao(card)), copiarCartao, 'copiar'); });
+  copiarCartao.textContent = isEn() ? EN_SNIPPETS.copy : 'copiar';
+  copiarCartao.title = isEn() ? 'Copy card text (without badges or file tags)' : 'Copiar o texto do cartão (sem selo, rótulo nem marca de arquivo)';
+  copiarCartao.addEventListener('click', () => { void copiar(stripCitations(textoDoCartao(card)), copiarCartao, isEn() ? EN_SNIPPETS.copy : 'copiar'); });
   topic.append(toggle, copiarCartao);
   article.append(topic);
 
@@ -995,7 +1038,7 @@ function briefingNode(card, collapsed) {
     article.append(list);
   }
 
-  for (const [field, tag, cls] of [['authority', 'Autoridade:', 'authority']]) {
+  for (const [field, tag, cls] of [['authority', isEn() ? 'Authority:' : 'Autoridade:', 'authority']]) {
     if (!card[field]) continue;
     const row = document.createElement('div');
     row.className = `row ${cls}`;
@@ -1009,7 +1052,7 @@ function briefingNode(card, collapsed) {
   if (card.sources?.length) {
     const sources = document.createElement('div');
     sources.className = 'sources';
-    sources.textContent = `base: ${card.sources.join(', ')}`;
+    sources.textContent = `${isEn() ? 'source' : 'base'}: ${card.sources.join(', ')}`;
     article.append(sources);
   }
 
@@ -1020,7 +1063,7 @@ function briefingNode(card, collapsed) {
 /** Botão, chips e mensagem do "Preparar assunto" seguem o pedido em andamento. */
 function renderBriefForm() {
   const view = briefFormView({ pending: briefPending, error: briefError });
-  elements.briefSubmit.textContent = view.label;
+  elements.briefSubmit.textContent = isEn() ? (briefPending ? 'Preparing…' : 'Prepare') : view.label;
   elements.briefSubmit.disabled = view.disabled;
   elements.briefStatus.textContent = view.message;
   elements.briefStatus.hidden = !view.message;
@@ -1586,6 +1629,36 @@ features = initDeixaFeatures({
       onAgentFormChange();
     }
   },
+});
+
+elements.localeToggle.addEventListener('click', async () => {
+  const next = isEn() ? 'pt-BR' : 'en';
+  elements.localeToggle.disabled = true;
+  try {
+    await post('/api/locale', { locale: next });
+    bridge.send('setLocale', { locale: next });
+    syncLocale(next);
+    if (lastState?.demo) await post('/api/demo-session', { locale: next });
+  } catch (error) {
+    notify({ level: 'error', message: errorMessage(error) });
+  } finally {
+    elements.localeToggle.disabled = false;
+  }
+});
+
+elements.demoLoad.addEventListener('click', async () => {
+  if (demoPending || capturing) return;
+  demoPending = true;
+  elements.demoLoad.disabled = true;
+  try {
+    await post('/api/demo-session', { locale: uiLocale });
+    notify({ level: 'info', message: isEn() ? EN_SNIPPETS.demoLoaded : 'Call de exemplo carregada em RAM (sem Ollama nem microfone).' });
+  } catch (error) {
+    notify({ level: 'error', message: errorMessage(error) });
+  } finally {
+    demoPending = false;
+    elements.demoLoad.disabled = false;
+  }
 });
 
 syncCollapse();

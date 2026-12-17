@@ -99,7 +99,9 @@ Download directly from:
 - **[GitHub Releases](https://github.com/paulopierrondi/deixa/releases)**
 - **[pierrondi.dev/downloads/deixa](https://pierrondi.dev/downloads/deixa)**
 
-Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Audio Recording only when you press **Iniciar captura**.
+Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Audio Recording only when you press **Start capture** (**Iniciar captura**).
+
+> **10-second offline demo (zero Ollama needed):** open Deixa and click **Try sample call (offline, no Ollama needed)** to explore Transcript, `⌘K` search, Radar, Topic Cards, cited answers, Clean Window SVG diagrams, and Markdown export immediately in RAM.
 
 > **Local LLM setup (recommended):** install [Ollama](https://ollama.com) and pull Gemma 4 once:
 > ```bash
@@ -107,6 +109,17 @@ Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Au
 > ```
 >
 > First time on Apple Silicon, or the local model is not answering? See [Ollama troubleshooting](docs/OLLAMA_TROUBLESHOOTING.md).
+
+### Apple Silicon RAM & Zero-Ollama Guide
+
+| Mac RAM | Recommended local setup | What works | Notes |
+| --- | --- | --- | --- |
+| **Any Apple Silicon (0 GB LLM / no Ollama)** | Install Deixa only (skip Ollama) | Live Whisper Large v3 Turbo transcription, Apple Vision OCR (`⌘V`), BM25 `⌘K` search over notes, 1-click offline sample call, Markdown export | Ideal for testing or pure local transcription + notes search |
+| **8 GB** | `ollama pull llama3.1:8b` (`MEETLY_MODEL=llama3.1:8b`) or zero-Ollama | Full local transcription + fast local Q&A + OCR + BM25 | Leaves headroom alongside video call apps; `gemma4:12b-it-qat` (~7.7 GB) is tight on 8 GB |
+| **16 GB** | Default `gemma4:12b-it-qat` (or `llama3.1:8b` under heavy browser load) | Full local copilot + Radar + Topic Cards + SVG diagrams | Dedicated Ollama lane on `127.0.0.1:11435` stops automatically when capture ends |
+| **24 GB+** | Default `gemma4:12b-it-qat` (parallel lane = 2) | Full local copilot + Radar running in parallel (~1.6–2.4 s first-chunk latency) | Full headroom for calls, IDE, Whisper Turbo, and Gemma 4 together |
+
+Deixa auto-detects **English (`en`)** and **Portuguese (`pt-BR`)** from macOS system language (`Locale.preferredLanguages`) and includes a live **`EN / PT`** switcher in the top bar (Whisper transcription stays on `auto`).
 
 ### Option C — Build & Run from Source
 
@@ -156,7 +169,7 @@ DEEPSEEK_API_KEY="your-key" ./scripts/set-keychain-deepseek.sh
 ## Verification & Development
 
 ```bash
-npm test              # 481 unit & integration tests (node:test, Node 22 LTS & 26+)
+npm test              # 500+ unit & integration tests (node:test, Node 22 LTS & 26+)
 npm run release:check # Validates manifest alignment and public-content rules
 ```
 

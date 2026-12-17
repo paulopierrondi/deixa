@@ -2,6 +2,9 @@ import {
   engineButtonView, engineTagLabel, errorMessage, formatClock, isSearchShortcut,
   matchesSearch, readinessView, selectionChipLabel, toggleSelection,
 } from './meeting-ui.js';
+import {
+  EN_SNIPPETS, formatEngineButtonUi, formatReadinessUi, normalizeUiLocale,
+} from './i18n.js';
 
 const SIGNAL_LABELS = {
   objecao: 'Objeção',
@@ -85,13 +88,14 @@ function makeGhostBtn(label, title, onClick, ariaLabel) {
   return btn;
 }
 
-function buildLineTools(entry, runAction) {
+function buildLineTools(entry, runAction, locale = 'pt-BR') {
+  const en = normalizeUiLocale(locale) === 'en';
   const tools = document.createElement('span');
   tools.className = 'line-tools';
   tools.append(
-    makeGhostBtn('Insight', 'Gerar insight rápido sobre esta fala', () => runAction('insight', { directIds: [entry.id] })),
-    makeGhostBtn('Responder', 'Responder a esta fala agora', () => runAction('answer', { directIds: [entry.id] })),
-    makeGhostBtn('Diagrama', 'Desenhar um diagrama deste ponto', () => runAction('visual', { directIds: [entry.id], question: entry.text.slice(0, 240) })),
+    makeGhostBtn('Insight', en ? 'Quick insight on this turn' : 'Gerar insight rápido sobre esta fala', () => runAction('insight', { directIds: [entry.id] })),
+    makeGhostBtn(en ? EN_SNIPPETS.answer : 'Responder', en ? 'Answer this turn now' : 'Responder a esta fala agora', () => runAction('answer', { directIds: [entry.id] })),
+    makeGhostBtn(en ? EN_SNIPPETS.diagram : 'Diagrama', en ? 'Draw a diagram for this point' : 'Desenhar um diagrama deste ponto', () => runAction('visual', { directIds: [entry.id], question: entry.text.slice(0, 240) })),
   );
   return tools;
 }
@@ -195,7 +199,8 @@ function buildSignalNode(sig, { startedAt, onJump, onDismiss }) {
   return item;
 }
 
-function buildVisualCard(vis, { theme, onShow, onCopy }) {
+function buildVisualCard(vis, { theme, onShow, onCopy, locale = 'pt-BR' }) {
+  const en = normalizeUiLocale(locale) === 'en';
   const card = document.createElement('article');
   card.className = 'visual-card';
   const head = document.createElement('div');
@@ -205,8 +210,8 @@ function buildVisualCard(vis, { theme, onShow, onCopy }) {
   const tools = document.createElement('span');
   tools.className = 'head-tools';
   tools.append(
-    makeGhostBtn('Apresentar', 'Abrir em tela limpa para mostrar na call', () => onShow(vis)),
-    makeGhostBtn('Copiar PNG', 'Copiar diagrama como imagem PNG', (_e, btn) => onCopy(vis, btn)),
+    makeGhostBtn(en ? EN_SNIPPETS.present : 'Apresentar', en ? 'Open in clean stage window to share on the call' : 'Abrir em tela limpa para mostrar na call', () => onShow(vis)),
+    makeGhostBtn(en ? EN_SNIPPETS.copyPng : 'Copiar PNG', en ? 'Copy diagram as PNG image' : 'Copiar diagrama como imagem PNG', (_e, btn) => onCopy(vis, btn)),
   );
   head.append(title, tools);
   const frame = document.createElement('div');
@@ -216,19 +221,47 @@ function buildVisualCard(vis, { theme, onShow, onCopy }) {
   return card;
 }
 
+const ENGINE_DIALOG_COPY = {
+  'pt-BR': {
+    remote: 'Modo atual: DeepSeek (sessão pública).',
+    local: 'Modo atual: Local (Gemma 4 no seu Mac).',
+    needSession: 'Inicie a captura primeiro para autorizar o DeepSeek nesta sessão.',
+    keyOk: 'Chave DeepSeek disponível.',
+    keyMissing: 'Chave DeepSeek ausente — configure em Deixa → Chave DeepSeek (Keychain).',
+    cooldown: (s) => `Em pausa por falha recente (${s} s); usando Local.`,
+    cache: (hits, tokens) => `Cache reaproveitado: ${hits} vezes (${tokens} tokens).`,
+  },
+  en: {
+    remote: 'Current mode: DeepSeek (public session).',
+    local: 'Current mode: Local (Gemma 4 on your Mac).',
+    needSession: 'Start capture first to authorize DeepSeek for this session.',
+    keyOk: 'DeepSeek API key available.',
+    keyMissing: 'DeepSeek key missing — set it in Deixa → DeepSeek API Key (Keychain).',
+    cooldown: (s) => `Paused after recent error (${s}s); using Local.`,
+    cache: (hits, tokens) => `Cache reused: ${hits} times (${tokens} tokens).`,
+  },
+};
+
+function engineDialogLines(state) {
+  const eng = state?.engine ?? {};
+  const copy = ENGINE_DIALOG_COPY[normalizeUiLocale(state?.locale)] ?? ENGINE_DIALOG_COPY['pt-BR'];
+  const remote = eng.active === 'deepseek';
+  const sessionOpen = Boolean(state?.phase && state.phase !== 'idle');
+  const cache = eng.cache ?? {};
+  return [
+    remote ? copy.remote : copy.local,
+    !sessionOpen && !remote ? copy.needSession : '',
+    eng.remoteConfigured ? copy.keyOk : copy.keyMissing,
+    eng.remoteCooldownSec > 0 ? copy.cooldown(eng.remoteCooldownSec) : '',
+    cache.cacheHits > 0 ? copy.cache(cache.cacheHits, cache.cacheReadTokens) : '',
+  ].filter(Boolean);
+}
+
 function renderEngineDialogView(refs, state) {
   const eng = state?.engine ?? {};
   const remote = eng.active === 'deepseek';
   const sessionOpen = Boolean(state?.phase && state.phase !== 'idle');
-  const cache = eng.cache ?? {};
-  const parts = [
-    remote ? 'Modo atual: DeepSeek (sessão pública).' : 'Modo atual: Local (Gemma 4 no seu Mac).',
-    !sessionOpen && !remote ? 'Inicie a captura primeiro para autorizar o DeepSeek nesta sessão.' : '',
-    eng.remoteConfigured ? 'Chave DeepSeek disponível.' : 'Chave DeepSeek ausente — configure em Deixa → Chave DeepSeek (Keychain).',
-    eng.remoteCooldownSec > 0 ? `Em pausa por falha recente (${eng.remoteCooldownSec} s); usando Local.` : '',
-    cache.cacheHits > 0 ? `Cache reaproveitado: ${cache.cacheHits} vezes (${cache.cacheReadTokens} tokens).` : '',
-  ].filter(Boolean);
-  refs.engineStatusText.textContent = parts.join(' ');
+  refs.engineStatusText.textContent = engineDialogLines(state).join(' ');
   refs.engineBackLocal.hidden = !remote;
   refs.engineActivate.hidden = remote;
   const canEnable = !remote && sessionOpen && Boolean(eng.remoteConfigured);
@@ -497,7 +530,10 @@ export function initDeixaFeatures({ post, bridge, notify, copyAction, elements, 
   const renderStageCanvas = () => {
     if (!ui.activeVisual) return;
     mountSvg(refs.visualStageCanvas, ui.stageTheme === 'light' ? ui.activeVisual.svgLight : ui.activeVisual.svgDark);
-    refs.visualThemeToggle.textContent = ui.stageTheme === 'light' ? 'Tema escuro' : 'Tema claro';
+    const en = normalizeUiLocale(getState()?.locale) === 'en';
+    refs.visualThemeToggle.textContent = ui.stageTheme === 'light'
+      ? (en ? 'Dark theme' : 'Tema escuro')
+      : (en ? 'Light theme' : 'Tema claro');
   };
 
   const openVisualStage = (visual) => {
@@ -526,7 +562,7 @@ export function initDeixaFeatures({ post, bridge, notify, copyAction, elements, 
     refs.visualsRail.hidden = ui.visuals.length === 0;
     const railTheme = osTheme();
     refs.visualsRail.replaceChildren(...ui.visuals.slice(0, 3).map(vis => buildVisualCard(vis, {
-      theme: railTheme, onShow: openVisualStage, onCopy: copyVisualPng,
+      theme: railTheme, onShow: openVisualStage, onCopy: copyVisualPng, locale: getState()?.locale,
     })));
   };
 
@@ -622,17 +658,7 @@ export function initDeixaFeatures({ post, bridge, notify, copyAction, elements, 
     } catch (error) { notify({ level: 'error', message: errorMessage(error) }); }
   };
 
-  const renderMeetingContext = (ctxData) => {
-    if (!ctxData) return;
-    const ready = readinessView(ctxData.readiness);
-    refs.radarReadiness.textContent = ready.label;
-    refs.radarReadiness.className = `pill readiness-${ready.tone}`;
-    if (!ui.briefDirty && document.activeElement !== refs.radarTheme && document.activeElement !== refs.radarGoal) {
-      refs.radarTheme.value = ctxData.theme ?? '';
-      refs.radarGoal.value = ctxData.goal ?? '';
-    }
-    refs.modeSelect.value = ctxData.mode ?? 'geral';
-    const q = ctxData.pendingClarification;
+  const renderClarification = (q) => {
     refs.radarClarify.hidden = !q;
     if (!q) return;
     refs.radarClarifyQ.textContent = q.question;
@@ -646,13 +672,29 @@ export function initDeixaFeatures({ post, bridge, notify, copyAction, elements, 
     }));
   };
 
+  const renderMeetingContext = (ctxData) => {
+    if (!ctxData) return;
+    const ready = formatReadinessUi(readinessView(ctxData.readiness), getState()?.locale);
+    refs.radarReadiness.textContent = ready.label;
+    refs.radarReadiness.className = `pill readiness-${ready.tone}`;
+    const editing = ui.briefDirty || document.activeElement === refs.radarTheme || document.activeElement === refs.radarGoal;
+    if (!editing) {
+      refs.radarTheme.value = ctxData.theme ?? '';
+      refs.radarGoal.value = ctxData.goal ?? '';
+    }
+    refs.modeSelect.value = ctxData.mode ?? 'geral';
+    renderClarification(ctxData.pendingClarification);
+  };
+
   const renderSteering = (data) => {
     const current = data?.current;
     const history = data?.history ?? [];
     if (!current) {
       const p = document.createElement('p');
       p.className = 'placeholder';
-      p.textContent = 'Clique em "Atualizar" ou ligue Conduzir no topo para receber a próxima pergunta cirúrgica e pontes de assunto.';
+      p.textContent = normalizeUiLocale(getState()?.locale) === 'en'
+        ? EN_SNIPPETS.steerEmpty
+        : 'Clique em "Atualizar" ou ligue Conduzir no topo para receber a próxima pergunta cirúrgica e pontes de assunto.';
       refs.steerBody.replaceChildren(p);
       return;
     }
@@ -686,7 +728,7 @@ export function initDeixaFeatures({ post, bridge, notify, copyAction, elements, 
       stamp.className = 'clock'; stamp.textContent = clock;
       line.querySelector('.who')?.append(' ', stamp);
     }
-    line.append(buildLineTools(entry, runAction));
+    line.append(buildLineTools(entry, runAction, getState()?.locale));
     line.addEventListener('click', (event) => {
       if (event.target.closest('button') || window.getSelection()?.toString().trim()) return;
       const allIds = [...elements.transcript.querySelectorAll('.line:not(.draft)[data-id]')].map(n => n.dataset.id);
@@ -717,7 +759,7 @@ export function initDeixaFeatures({ post, bridge, notify, copyAction, elements, 
     clearAttachedSelection: () => { ui.attachedSelection = null; renderSelectionChrome(); },
     onStatus(state) {
       refs.toggleSteering.checked = Boolean(state?.config?.steering);
-      const engView = engineButtonView(state);
+      const engView = formatEngineButtonUi(engineButtonView(state), state?.locale);
       refs.engineBtn.textContent = engView.label;
       refs.engineBtn.title = engView.title;
       refs.engineBtn.classList.toggle('engine-remote', engView.remote);
@@ -726,6 +768,7 @@ export function initDeixaFeatures({ post, bridge, notify, copyAction, elements, 
       if (state?.steering) renderSteering(state.steering);
       if (Array.isArray(state?.attachments)) { ui.attachments = state.attachments; renderAttachments(); }
       renderSignals(state?.insights?.signals ?? []);
+      if (ui.visuals.length) renderVisualsRail();
     },
     onContextState: renderMeetingContext,
     onSteer: renderSteering,

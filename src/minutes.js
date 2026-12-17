@@ -11,6 +11,7 @@
  */
 
 import { containsSecret } from './knowledge-sync.js';
+import { isEnglish } from './i18n.js';
 
 const TITULO = {
   decisions: 'Decisões',
@@ -19,10 +20,18 @@ const TITULO = {
   openQuestions: 'Perguntas em aberto',
 };
 
+const TITULO_EN = {
+  decisions: 'Decisions',
+  commitments: 'Commitments',
+  risks: 'Risks & objections',
+  openQuestions: 'Open questions',
+};
+
 /** Ordem por utilidade depois da reuniao, nao pela ordem interna do estado. */
 const SECOES = ['decisions', 'commitments', 'risks', 'openQuestions'];
 
 const DONO = { eu: 'eu', eles: 'eles' };
+const DONO_EN = { eu: 'me', eles: 'them' };
 
 function relogio(at, inicio) {
   if (!inicio || !at) return '';
@@ -36,10 +45,10 @@ function duracao(minutos) {
 }
 
 /** Compromisso sem dono nem prazo e um lembrete; com, e uma cobranca. */
-function linhaDeItem(item, inicio) {
+function linhaDeItem(item, inicio, en = false) {
   const marca = relogio(item.at, inicio);
-  const dono = DONO[item.owner];
-  const detalhes = [dono && `dono: ${dono}`, item.due && `prazo: ${item.due}`, marca && `+${marca}`]
+  const dono = (en ? DONO_EN : DONO)[item.owner];
+  const detalhes = [dono && `${en ? 'owner' : 'dono'}: ${dono}`, item.due && `${en ? 'due' : 'prazo'}: ${item.due}`, marca && `+${marca}`]
     .filter(Boolean)
     .join(' · ');
   return `- ${item.text}${detalhes ? ` _(${detalhes})_` : ''}`;
@@ -52,20 +61,23 @@ function linhaDeItem(item, inicio) {
  * @param {Array} entrada.answers respostas que o copiloto deu
  * @param {Array} entrada.briefings cartões de assunto
  * @param {string} [entrada.titulo]
+ * @param {string} [entrada.locale]
  * @returns {string} Markdown
  */
-export function buildMinutes({ state = {}, transcript = [], answers = [], briefings = [], steering = [], titulo }) {
+export function buildMinutes({ state = {}, transcript = [], answers = [], briefings = [], steering = [], titulo, locale = 'pt-BR' }) {
+  const en = isEnglish(locale);
+  const titulos = en ? TITULO_EN : TITULO;
   const inicio = transcript[0]?.at ?? 0;
   const fim = transcript.at(-1)?.at ?? inicio;
   const minutos = Math.max(0, Math.round((fim - inicio) / 60000));
   const partes = [];
 
-  partes.push(`# ${titulo || 'Ata da reunião'}`);
+  partes.push(`# ${titulo || (en ? 'Meeting minutes' : 'Ata da reunião')}`);
   partes.push(
     [
-      inicio ? `**Quando:** ${new Date(inicio).toLocaleString('pt-BR')}` : null,
-      minutos ? `**Duração:** ${duracao(minutos)}` : null,
-      `**Falas transcritas:** ${transcript.length}`,
+      inicio ? `**${en ? 'When' : 'Quando'}:** ${new Date(inicio).toLocaleString(en ? 'en-US' : 'pt-BR')}` : null,
+      minutos ? `**${en ? 'Duration' : 'Duração'}:** ${duracao(minutos)}` : null,
+      `**${en ? 'Transcript turns' : 'Falas transcritas'}:** ${transcript.length}`,
     ]
       .filter(Boolean)
       .join(' · '),
@@ -74,21 +86,21 @@ export function buildMinutes({ state = {}, transcript = [], answers = [], briefi
   for (const secao of SECOES) {
     const itens = state[secao] ?? [];
     if (itens.length === 0) continue;
-    partes.push(`## ${TITULO[secao]} (${itens.length})`);
-    partes.push(itens.map((item) => linhaDeItem(item, inicio)).join('\n'));
+    partes.push(`## ${titulos[secao]} (${itens.length})`);
+    partes.push(itens.map((item) => linhaDeItem(item, inicio, en)).join('\n'));
   }
 
   if (state.topics?.length) {
-    partes.push(`## Assuntos discutidos (${state.topics.length})`);
+    partes.push(`## ${en ? 'Topics discussed' : 'Assuntos discutidos'} (${state.topics.length})`);
     partes.push(
       state.topics
-        .map((topic) => `- ${topic.label}${topic.mentions > 1 ? ` _(${topic.mentions} vezes)_` : ''}`)
+        .map((topic) => `- ${topic.label}${topic.mentions > 1 ? ` _(${topic.mentions} ${en ? 'times' : 'vezes'})_` : ''}`)
         .join('\n'),
     );
   }
 
   if (answers.length > 0) {
-    partes.push(`## O que o copiloto respondeu (${answers.length})`);
+    partes.push(`## ${en ? 'Copilot answers' : 'O que o copiloto respondeu'} (${answers.length})`);
     // A resposta interessa depois porque e o que ele DISSE, ou quase disse.
     partes.push(
       answers
@@ -98,7 +110,7 @@ export function buildMinutes({ state = {}, transcript = [], answers = [], briefi
           return [
             `### ${marca ? `+${marca} · ` : ''}${answer.question}`,
             answer.text,
-            fontes ? `_base: ${fontes}_` : '_sem trecho da base_',
+            fontes ? `_${en ? 'source' : 'base'}: ${fontes}_` : `_${en ? 'no knowledge base excerpt' : 'sem trecho da base'}_`,
           ].join('\n\n');
         })
         .join('\n\n'),
@@ -106,13 +118,13 @@ export function buildMinutes({ state = {}, transcript = [], answers = [], briefi
   }
 
   if (briefings.length > 0) {
-    partes.push(`## Cartões de assunto (${briefings.length})`);
+    partes.push(`## ${en ? 'Topic cards' : 'Cartões de assunto'} (${briefings.length})`);
     partes.push(
       briefings
         .map((card) => {
-          const linhas = [`### ${card.topic}${card.grounded ? '' : ' _(sem fonte na sua base)_'}`, card.headline];
+          const linhas = [`### ${card.topic}${card.grounded ? '' : (en ? ' _(not in your knowledge base)_' : ' _(sem fonte na sua base)_')}`, card.headline];
           if (card.points?.length) linhas.push(card.points.map((ponto) => `- ${ponto}`).join('\n'));
-          if (card.authority) linhas.push(`**Autoridade:** ${card.authority}`);
+          if (card.authority) linhas.push(`**${en ? 'Authority' : 'Autoridade'}:** ${card.authority}`);
           return linhas.filter(Boolean).join('\n\n');
         })
         .join('\n\n'),
@@ -120,16 +132,16 @@ export function buildMinutes({ state = {}, transcript = [], answers = [], briefi
   }
 
   if (steering.length > 0) {
-    partes.push(`## Movimentos de condução sugeridos (${steering.length})`);
+    partes.push(`## ${en ? 'Suggested steering moves' : 'Movimentos de condução sugeridos'} (${steering.length})`);
     partes.push(
       steering
         .map((move) => {
           const marca = relogio(move.at, inicio);
           const itens = [
-            move.pulse && `Leitura: ${move.pulse}`,
-            move.deepen?.ask && `Aprofundar (${move.deepen.topic || 'tema'}): ${move.deepen.ask}`,
-            move.open?.ask && `Abrir (${move.open.topic || 'ângulo'}): ${move.open.ask}`,
-            move.bridge?.line && `Ponte (${move.bridge.to || 'tema'}): ${move.bridge.line}`,
+            move.pulse && `${en ? 'Pulse' : 'Leitura'}: ${move.pulse}`,
+            move.deepen?.ask && `${en ? 'Deepen' : 'Aprofundar'} (${move.deepen.topic || (en ? 'topic' : 'tema')}): ${move.deepen.ask}`,
+            move.open?.ask && `${en ? 'Open' : 'Abrir'} (${move.open.topic || (en ? 'angle' : 'ângulo')}): ${move.open.ask}`,
+            move.bridge?.line && `${en ? 'Bridge' : 'Ponte'} (${move.bridge.to || (en ? 'topic' : 'tema')}): ${move.bridge.line}`,
           ].filter(Boolean);
           return itens.length ? `- ${marca ? `**+${marca}** · ` : ''}${itens.join(' | ')}` : '';
         })
@@ -139,7 +151,9 @@ export function buildMinutes({ state = {}, transcript = [], answers = [], briefi
   }
 
   partes.push('---');
-  partes.push('_Gerado pela Deixa a partir do que foi efetivamente dito. Nada aqui foi inferido._');
+  partes.push(en
+    ? '_Generated by Deixa from what was actually said. Nothing here was inferred._'
+    : '_Gerado pela Deixa a partir do que foi efetivamente dito. Nada aqui foi inferido._');
   return `${partes.join('\n\n')}\n`;
 }
 
@@ -147,32 +161,35 @@ export function buildMinutes({ state = {}, transcript = [], answers = [], briefi
  * So as respostas, sem o resto da ata: serve para colar num follow-up. Sai da
  * memoria da sessao direto para o navegador; o servidor nao grava nada.
  */
-export function buildAnswersExport({ answers = [], transcript = [], titulo } = {}) {
+export function buildAnswersExport({ answers = [], transcript = [], titulo, locale = 'pt-BR' } = {}) {
+  const en = isEnglish(locale);
   const inicio = transcript[0]?.at ?? answers[0]?.at ?? 0;
-  const partes = [`# ${titulo || 'Respostas do copiloto'}`];
+  const partes = [`# ${titulo || (en ? 'Copilot answers' : 'Respostas do copiloto')}`];
   if (answers.length === 0) {
-    partes.push('_Nenhuma resposta nesta sessão._');
+    partes.push(en ? '_No answers in this session._' : '_Nenhuma resposta nesta sessão._');
     return `${partes.join('\n\n')}\n`;
   }
-  partes.push(`${answers.length} resposta(s)`);
+  partes.push(en ? `${answers.length} answer(s)` : `${answers.length} resposta(s)`);
   for (const answer of answers) {
     const marca = relogio(answer.at, inicio);
     partes.push(`## ${marca ? `+${marca} · ` : ''}${answer.question}`);
     partes.push(answer.text);
     const fontes = answer.sources?.length ? [...new Set(answer.sources)].join(', ') : null;
-    partes.push(fontes ? `_base: ${fontes}_` : '_sem trecho da base_');
+    partes.push(fontes ? `_${en ? 'source' : 'base'}: ${fontes}_` : `_${en ? 'no knowledge base excerpt' : 'sem trecho da base'}_`);
   }
   return `${partes.join('\n\n')}\n`;
 }
 
 /** Nome de arquivo estavel e ordenavel, sem depender de locale. */
-export function minutesFilename(at = Date.now()) {
+export function minutesFilename(at = Date.now(), { locale = 'pt-BR', kind = 'ata' } = {}) {
   const d = new Date(at);
   const p = (n) => String(n).padStart(2, '0');
-  return `ata-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.md`;
+  const en = isEnglish(locale);
+  const prefix = kind === 'respostas' ? (en ? 'answers' : 'respostas') : (en ? 'minutes' : 'ata');
+  return `${prefix}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.md`;
 }
 
-// --- Salvar na base (fatia C) ---
+// --- Salvar na base (AGE-5436, fatia C) ---
 
 /** Seções da nota da base, na ordem em que ajudam a achar a decisão depois. */
 const NOTA_SECOES = [

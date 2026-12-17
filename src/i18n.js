@@ -1,0 +1,92 @@
+/**
+ * Minimal-cut i18n helpers for Deixa backend & prompts (`pt-BR` and `en`).
+ * Zero external dependencies; defaults to `pt-BR` unless `MEETLY_UI_LANG` or
+ * explicit locale selection requests `en`.
+ */
+
+export const SUPPORTED_LOCALES = ['pt-BR', 'en'];
+
+/**
+ * Normalizes any BCP-47 / POSIX language tag to `'pt-BR'` or `'en'`.
+ * Unrecognized non-empty locales map to `fallback` (defaults to `'en'` when
+ * autodetecting system languages, `'pt-BR'` when preserving legacy default).
+ */
+export function normalizeLocale(raw, fallback = 'pt-BR') {
+  const value = String(raw ?? '').trim().toLowerCase().replace(/_/g, '-');
+  if (!value) return fallback;
+  if (value === 'pt' || value.startsWith('pt-')) return 'pt-BR';
+  if (value === 'en' || value.startsWith('en-')) return 'en';
+  return fallback;
+}
+
+/**
+ * Resolves initial UI/prompt locale from environment.
+ * Preserves `'pt-BR'` when `MEETLY_UI_LANG` is unset (existing CLI/tests),
+ * while honoring any language passed by the native macOS bundle or user env.
+ */
+export function defaultLocale(env = process.env) {
+  const explicit = env?.MEETLY_UI_LANG;
+  if (!explicit || !String(explicit).trim()) return 'pt-BR';
+  return normalizeLocale(explicit, 'en');
+}
+
+export function isEnglish(locale) {
+  return normalizeLocale(locale) === 'en';
+}
+
+const BACKEND_MESSAGES = {
+  'pt-BR': {
+    declined: 'Sem base: as notas encontradas não respondem a esta pergunta.',
+    extractiveNone: 'Sem base: não encontrei evidência para responder com segurança.',
+    extractivePrefix: 'Trecho da base:',
+    cardFallbackGrounded: 'Trechos da base',
+    cardFallbackEmpty: 'Sem base para sustentar este assunto.',
+    visualFallbackTitle: 'Diagrama da reunião',
+    visualError: 'Não consegui montar o diagrama agora. Tente especificar o tipo ou simplificar o pedido.',
+    demoActiveCaptureError: 'Pare a captura antes de carregar a reunião de exemplo.',
+    askEmptyError: 'Informe uma pergunta, selecione um trecho ou transcreva uma fala.',
+    briefEmptyError: 'Informe o assunto.',
+    briefBusyError: 'Já estou preparando um cartão. Espere terminar.',
+    briefFailedError: 'Não consegui preparar este cartão. Tente de novo.',
+    insightUnavailable: 'Análise indisponível.',
+    steerUnavailable: 'Não consegui atualizar o movimento de condução agora.',
+    asrErrorFirst: 'Falha na transcrição de um trecho; tentando o próximo.',
+    fallbackSensitive: 'Conteúdo sensível detectado — processado localmente por segurança.',
+    fallbackConfidential: 'Base confidencial protegida — processado localmente.',
+    fallbackVision: 'Print analisado localmente (privacidade e visão local).',
+    fallbackRemoteError: (sec) => `DeepSeek indisponível — modelo local assumiu (pausa de ${sec} s).`,
+    defaultAskInsight: 'Insight tático sobre o ponto selecionado',
+    defaultAskRebut: 'Como rebater / responder a esta objeção',
+    defaultAskSummarize: 'Resumir o que foi alinhado até aqui',
+  },
+  en: {
+    declined: 'No basis: the retrieved notes do not answer this question.',
+    extractiveNone: 'No basis: I could not find enough evidence in your notes to answer reliably.',
+    extractivePrefix: 'From your knowledge base:',
+    cardFallbackGrounded: 'Excerpts from your knowledge base',
+    cardFallbackEmpty: 'No notes in your knowledge base cover this topic yet.',
+    visualFallbackTitle: 'Meeting diagram',
+    visualError: 'Could not build the diagram right now. Try specifying a type or simplifying the request.',
+    demoActiveCaptureError: 'Stop live capture before loading the sample call.',
+    askEmptyError: 'Enter a question, select a transcript excerpt, or wait for a spoken turn.',
+    briefEmptyError: 'Enter a topic first.',
+    briefBusyError: 'Already preparing a topic card. Wait for it to finish.',
+    briefFailedError: 'Could not prepare this topic card. Please try again.',
+    insightUnavailable: 'Live analysis is temporarily unavailable.',
+    steerUnavailable: 'Could not refresh the steering suggestion right now.',
+    asrErrorFirst: 'Failed to transcribe one segment; continuing with the next.',
+    fallbackSensitive: 'Sensitive content detected — processed locally for safety.',
+    fallbackConfidential: 'Confidential knowledge protected — processed locally.',
+    fallbackVision: 'Screenshot analyzed locally (on-device privacy & vision).',
+    fallbackRemoteError: (sec) => `DeepSeek unavailable — switched back to local model (${sec}s cooldown).`,
+    defaultAskInsight: 'Tactical insight on the selected moment',
+    defaultAskRebut: 'How to address or counter this objection',
+    defaultAskSummarize: 'Summarize what has been aligned so far',
+  },
+};
+
+export function msg(locale, key, ...args) {
+  const table = isEnglish(locale) ? BACKEND_MESSAGES.en : BACKEND_MESSAGES['pt-BR'];
+  const entry = table[key] ?? BACKEND_MESSAGES['pt-BR'][key] ?? '';
+  return typeof entry === 'function' ? entry(...args) : entry;
+}

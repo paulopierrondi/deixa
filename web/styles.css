@@ -158,6 +158,7 @@ main {
 .transcript-controls { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; }
 .transcript-controls .checkbox { white-space: nowrap; }
 .transcript-empty { color: var(--muted); margin: 16px 14px 0; font-size: 14px; }
+.demo-empty { margin: 10px 14px 0; }
 
 .transcript { flex: 1; overflow-y: auto; padding: 12px 14px; }
 .transcript:focus-visible, .answer:focus-visible, .radar-body:focus-visible { outline-offset: -3px; }

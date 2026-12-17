@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { tokenize } from './kb.js';
+import { msg } from './i18n.js';
 
 const normalize = value => value.normalize('NFKC').trim().replace(/^[-*]\s+/, '').replace(/^['"“”]+|['"“”]+$/g, '').replace(/\s+/g, ' ').toLowerCase();
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -29,7 +30,7 @@ const HEADING = /^#{1,6}\s/;
 /**
  * Numera as frases da BASE para o modelo ESCOLHER em vez de copiar.
  *
- * Modelo local parafraseia; com cópia literal quase nada passava (medido em:
+ * Modelo local parafraseia; com cópia literal quase nada passava (medido em AGE-5437:
  * 1/72 respostas). Aqui só entra frase que já passa em `groundClaim` do jeito que vai
  * para a tela, então o que o modelo escolhe é exibido como está na nota: nenhum texto
  * do modelo chega ao usuário. Título, fragmento (menos de 3 palavras) e frase com
@@ -80,7 +81,10 @@ export function selectedSentences(raw, sentences, { prefix = 'S', max = 3 } = {}
  */
 export function declinedAnswer(raw, { leading = false } = {}) {
   const text = String(raw ?? '').slice(0, 4000);
-  return leading ? /^[\s*_#>"'`(-]*(?:nenhuma|sem base)\b/iu.test(text) : /\bnenhuma\b|^[\s*_#>-]*sem base\b/imu.test(text);
+  if (leading) {
+    return /^[\s*_#>"'`(-]*(?:nenhuma|sem base|none|no basis|not (?:found|covered) in (?:the )?knowledge base)\b/iu.test(text);
+  }
+  return /\bNONE\b/.test(text) || /\bnenhuma\b|^[\s*_#>-]*(?:sem base|none|no basis)\b/imu.test(text);
 }
 
 // Sigla curta em maiuscula (SLA, IRE, GRC, IA) conta como palavra de assunto, mesmo com 2-3 letras.
@@ -93,7 +97,7 @@ export const meaningful = text => {
 /**
  * A frase escolhida precisa dividir ao menos `min` palavras com a pergunta (teto: quantas a
  * pergunta tem). Vale para a pergunta do chat e para o assunto do cartao. llama 8B escolhe algo para toda pergunta, inclusive as que a base nao cobre;
- * este corte e o que mede melhor contra gabarito. 0 desliga. Pergunta sem nenhuma
+ * este corte e o que mede melhor contra gabarito (AGE-5437). 0 desliga. Pergunta sem nenhuma
  * palavra de assunto ("e isso?") nao da para conferir: vale a escolha do modelo.
  */
 export function onQuestion(claim, question, min) {
@@ -104,11 +108,11 @@ export function onQuestion(claim, question, min) {
   return shared >= Math.min(min, asked.size);
 }
 
-export function extractiveAnswer(snippets) {
+export function extractiveAnswer(snippets, { locale = 'pt-BR' } = {}) {
   const snippet = snippets[0];
-  if (!snippet) return { text: 'Sem base: não encontrei evidência para responder com segurança.', sources: [], evidence: [], coverage: 'none' };
+  if (!snippet) return { text: msg(locale, 'extractiveNone'), sources: [], evidence: [], coverage: 'none' };
   const quote = snippet.text.split(/\n+|(?<=[.!?])\s+/u).find(unit => unit.trim().length >= 8 && unit.length <= 1000);
   const supported = quote && groundClaim(`${quote} [${snippet.source}]`, [snippet]);
-  if (!supported) return extractiveAnswer([]);
-  return { text: `Trecho da base:\n${supported.text}`, sources: [snippet.source], evidence: [supported.evidence], coverage: 'extractive' };
+  if (!supported) return extractiveAnswer([], { locale });
+  return { text: `${msg(locale, 'extractivePrefix')}\n${supported.text}`, sources: [snippet.source], evidence: [supported.evidence], coverage: 'extractive' };
 }

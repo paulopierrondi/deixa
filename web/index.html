@@ -26,6 +26,7 @@
           <option value="estudo">Estudo</option>
         </select>
         <button id="search-open" type="button" class="ghost" title="Buscar na transcrição, respostas e Radar (⌘K)" aria-label="Buscar na reunião">⌘K</button>
+        <button id="locale-toggle" type="button" class="ghost" title="Alternar idioma (Português / English)" aria-label="Alternar idioma para inglês">EN</button>
         <div class="switches" role="group" aria-label="Recursos desta reunião">
           <label class="switch" title="A Deixa responde sozinha quando a outra ponta faz uma pergunta. Vale só para esta reunião; começa desligado.">
             <input type="checkbox" id="toggle-auto-answer" role="switch" /><span>Responder sozinho</span>
@@ -85,6 +86,9 @@
           </div>
         </div>
         <p id="transcript-empty" class="transcript-empty">Inicie a captura para acompanhar a conversa.</p>
+        <div id="demo-empty" class="demo-empty">
+          <button id="demo-load" type="button" class="ghost" title="Carrega uma call sintética somente em RAM — sem microfone nem Ollama">Testar call de exemplo (offline, sem Ollama)</button>
+        </div>
         <div id="transcript" class="transcript" role="log" aria-live="polite" aria-label="Falas da reunião" tabindex="0"></div>
         <div id="selection-bar" class="selection-bar" role="toolbar" aria-label="Ações sobre a seleção" hidden>
           <span id="selection-count" class="meta"></span>

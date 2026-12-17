@@ -55,7 +55,10 @@ test('ata assinada pela Deixa e usa o vocabulario "cartoes de assunto"', () => {
 test('menu macOS inclui Sobre a Deixa, GitHub (MIT) e Reportar problema sem pop-up intrusivo', () => {
   const swift = ler('macos/MeetlyApp.swift');
   assert.match(swift, /Sobre a Deixa/);
+  assert.match(swift, /About Deixa/);
+  assert.match(swift, /MEETLY_UI_LANG/);
   assert.match(swift, /orderFrontStandardAboutPanel/);
   assert.match(swift, /https:\/\/github\.com\/paulopierrondi\/deixa"/);
   assert.match(swift, /https:\/\/github\.com\/paulopierrondi\/deixa\/issues\/new\/choose"/);
+  assert.match(ler('macos/Info.plist'), /<string>en<\/string>/);
 });

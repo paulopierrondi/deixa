@@ -13,7 +13,7 @@ test('ponte nativa só aceita tipos da lista, do quadro principal e da origem lo
   assert.match(swift, /origin\.host == address\.host/);
   assert.match(swift, /origin\.port == address\.port/);
   const tipos = [...swift.matchAll(/^\s+case "(\w+)"/gm)].map((m) => m[1]).sort();
-  assert.deepEqual(tipos, ['copy', 'copyImage', 'openKnowledgeFolder', 'openSettings', 'openVisualWindow', 'state']);
+  assert.deepEqual(tipos, ['copy', 'copyImage', 'openKnowledgeFolder', 'openSettings', 'openVisualWindow', 'setLocale', 'state']);
   assert.match(swift, /default: break/);
   // Painéis de Ajustes são URLs fixas, nunca montadas com texto da página.
   assert.match(swift, /"screen": "Privacy_ScreenCapture", "microphone": "Privacy_Microphone"/);
@@ -40,7 +40,7 @@ test('fechar janela e ⌘Q passam pela mesma confirmação quando há reunião',
   assert.match(swift, /terminateLater/);
   assert.match(swift, /"Encerrar a reunião\?"/);
   assert.match(swift, /"A transcrição será apagada\."/);
-  assert.match(swift, /withTitle: "Encerrar"/);
+  assert.match(swift, /withTitle: (?:loc\()?"Encerrar"/);
   assert.match(swift, /needsConfirmation: Bool \{ capturing \|\| entries > 0 \}/);
   // Pedido do sistema (SIGTERM) nunca fica preso na confirmação.
   assert.match(swift, /endConfirmed = true; NSApp\.terminate/);
@@ -60,7 +60,7 @@ test('downloads viram "Salvar como" com nome do servidor e pasta Downloads', () 
 test('menus: Editar, Visualizar e Janela com os atalhos padrão do macOS', () => {
   for (const [titulo, tecla] of [['Desfazer', 'z'], ['Refazer', 'z'], ['Recortar', 'x'], ['Copiar', 'c'], ['Colar', 'v'],
     ['Selecionar tudo', 'a'], ['Aumentar', '='], ['Diminuir', '-'], ['Tamanho real', '0'], ['Minimizar', 'm'], ['Fechar', 'w']]) {
-    assert.match(swift, new RegExp(`withTitle: "${titulo}"[^\\n]*keyEquivalent: "${tecla}"`), titulo);
+    assert.match(swift, new RegExp(`withTitle: (?:loc\\()?"${titulo}"[^\\n]*keyEquivalent: "${tecla}"`), titulo);
   }
   assert.match(swift, /keyEquivalentModifierMask = \[\.command, \.shift\]/);
   assert.match(swift, /zoomInShift\.isAlternate = true/, 'zoom: ⇧⌘= como item alternativo documentado');

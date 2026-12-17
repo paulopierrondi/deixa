@@ -35,6 +35,14 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
     /// Destino provisório de cada download: o arquivo do usuário só é trocado quando a transferência termina.
     private var downloadTemps: [ObjectIdentifier: URL] = [:]
     private let zoomKey = "DeixaPageZoom"
+    private let uiLangKey = "DeixaUiLang"
+    private var isPortuguese: Bool {
+        if let saved = UserDefaults.standard.string(forKey: uiLangKey) {
+            return saved.lowercased().hasPrefix("pt")
+        }
+        return (Locale.preferredLanguages.first ?? "en").lowercased().hasPrefix("pt")
+    }
+    private func loc(_ pt: String, _ en: String) -> String { isPortuguese ? pt : en }
     /// Só a página da Deixa local em carga conta: erro depois de aberta (download, por exemplo) não vira tela de falha.
     private var appLoaded = false
     private let retryScheme = "deixa-retry"
@@ -82,52 +90,56 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
         window.setFrameAutosaveName("DeixaMain")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        showStartupPage(title: "Iniciando a Deixa…", detail: "Preparando a transcrição local. Isso leva alguns segundos.", retry: false)
+        if isPortuguese {
+            showStartupPage(title: "Iniciando a Deixa…", detail: "Preparando a transcrição local. Isso leva alguns segundos.", retry: false)
+        } else {
+            showStartupPage(title: "Starting Deixa…", detail: "Preparing local transcription. This takes a few seconds.", retry: false)
+        }
         startServer()
     }
 
     private func makeMenu() {
         let bar = NSMenu()
         bar.addItem(submenu(title: "Deixa") { menu in
-            menu.addItem(withTitle: "Sobre a Deixa", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+            menu.addItem(withTitle: loc("Sobre a Deixa", "About Deixa"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Abrir com o Mac", action: #selector(enableLogin), keyEquivalent: "")
-            menu.addItem(withTitle: "Não abrir com o Mac", action: #selector(disableLogin), keyEquivalent: "")
+            menu.addItem(withTitle: loc("Abrir com o Mac", "Open at Login"), action: #selector(enableLogin), keyEquivalent: "")
+            menu.addItem(withTitle: loc("Não abrir com o Mac", "Don't Open at Login"), action: #selector(disableLogin), keyEquivalent: "")
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Chave DeepSeek (Keychain)…", action: #selector(configureDeepSeekKey), keyEquivalent: "")
+            menu.addItem(withTitle: loc("Chave DeepSeek (Keychain)…", "DeepSeek API Key (Keychain)…"), action: #selector(configureDeepSeekKey), keyEquivalent: "")
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Encerrar Deixa", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            menu.addItem(withTitle: loc("Encerrar Deixa", "Quit Deixa"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         })
         // Alvo nil: a cadeia de respostas leva a ação ao campo ou à página que tem o foco.
-        bar.addItem(submenu(title: "Editar") { menu in
-            menu.addItem(withTitle: "Desfazer", action: Selector(("undo:")), keyEquivalent: "z")
-            let redo = menu.addItem(withTitle: "Refazer", action: Selector(("redo:")), keyEquivalent: "z")
+        bar.addItem(submenu(title: loc("Editar", "Edit")) { menu in
+            menu.addItem(withTitle: loc("Desfazer", "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+            let redo = menu.addItem(withTitle: loc("Refazer", "Redo"), action: Selector(("redo:")), keyEquivalent: "z")
             redo.keyEquivalentModifierMask = [.command, .shift]
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Recortar", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-            menu.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-            menu.addItem(withTitle: "Colar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-            menu.addItem(withTitle: "Selecionar tudo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+            menu.addItem(withTitle: loc("Recortar", "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+            menu.addItem(withTitle: loc("Copiar", "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+            menu.addItem(withTitle: loc("Colar", "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+            menu.addItem(withTitle: loc("Selecionar tudo", "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         })
-        bar.addItem(submenu(title: "Visualizar") { menu in
+        bar.addItem(submenu(title: loc("Visualizar", "View")) { menu in
             // Padrão documentado: item visível em ⌘= e alternativo em ⇧⌘= (que é ⌘+ no teclado americano).
-            let zoomInItem = menu.addItem(withTitle: "Aumentar", action: #selector(zoomIn), keyEquivalent: "=")
+            let zoomInItem = menu.addItem(withTitle: loc("Aumentar", "Zoom In"), action: #selector(zoomIn), keyEquivalent: "=")
             zoomInItem.target = self
-            let zoomInShift = menu.addItem(withTitle: "Aumentar", action: #selector(zoomIn), keyEquivalent: "=")
+            let zoomInShift = menu.addItem(withTitle: loc("Aumentar", "Zoom In"), action: #selector(zoomIn), keyEquivalent: "=")
             zoomInShift.keyEquivalentModifierMask = [.command, .shift]
             zoomInShift.isAlternate = true
             zoomInShift.target = self
-            menu.addItem(withTitle: "Diminuir", action: #selector(zoomOut), keyEquivalent: "-").target = self
-            menu.addItem(withTitle: "Tamanho real", action: #selector(zoomReset), keyEquivalent: "0").target = self
+            menu.addItem(withTitle: loc("Diminuir", "Zoom Out"), action: #selector(zoomOut), keyEquivalent: "-").target = self
+            menu.addItem(withTitle: loc("Tamanho real", "Actual Size"), action: #selector(zoomReset), keyEquivalent: "0").target = self
         })
-        let windowItem = submenu(title: "Janela") { menu in
-            menu.addItem(withTitle: "Minimizar", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-            menu.addItem(withTitle: "Fechar", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let windowItem = submenu(title: loc("Janela", "Window")) { menu in
+            menu.addItem(withTitle: loc("Minimizar", "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+            menu.addItem(withTitle: loc("Fechar", "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         }
         bar.addItem(windowItem)
-        let helpItem = submenu(title: "Ajuda") { menu in
-            menu.addItem(withTitle: "Abrir no GitHub (MIT)", action: #selector(openGitHubRepo), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Reportar problema (Issue)", action: #selector(openGitHubIssues), keyEquivalent: "").target = self
+        let helpItem = submenu(title: loc("Ajuda", "Help")) { menu in
+            menu.addItem(withTitle: loc("Abrir no GitHub (MIT)", "Open on GitHub (MIT)"), action: #selector(openGitHubRepo), keyEquivalent: "").target = self
+            menu.addItem(withTitle: loc("Reportar problema (Issue)", "Report an Issue"), action: #selector(openGitHubIssues), keyEquivalent: "").target = self
         }
         bar.addItem(helpItem)
         NSApp.mainMenu = bar
@@ -255,6 +267,7 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
         child.currentDirectoryURL = resources.appendingPathComponent("app")
         var env = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "MEETLY_BUNDLE_RESOURCES": resources.path,
                    "MEETLY_INSTANCE_ID": instanceID,
+                   "MEETLY_UI_LANG": isPortuguese ? "pt-BR" : "en",
                    "MEETLY_PARENT_PID": String(ProcessInfo.processInfo.processIdentifier)]
         if let deepSeekKey = readDeepSeekKey() { env["DEEPSEEK_API_KEY"] = deepSeekKey }
         child.environment = env
@@ -312,9 +325,10 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
 
     /// Página local (sem rede) enquanto o servidor sobe ou quando ele falha; as cores seguem o tema do sistema.
     private func showStartupPage(title: String, detail: String, retry: Bool) {
-        let action = retry ? "<p><a href=\"\(retryScheme):go\">Tentar de novo</a></p>" : ""
+        let action = retry ? "<p><a href=\"\(retryScheme):go\">\(loc("Tentar de novo", "Try again"))</a></p>" : ""
+        let langAttr = isPortuguese ? "pt-BR" : "en"
         let html = """
-        <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <!doctype html><html lang="\(langAttr)"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
         :root { color-scheme: dark light; --bg: #0e1116; --text: #e6edf3; --muted: #8b97a8; --accent: #4c9aff; --on-accent: #07101f; }
         @media (prefers-color-scheme: light) { :root { --bg: #f4f6f9; --text: #17202d; --muted: #435166; --accent: #0758b8; --on-accent: #ffffff; } }
@@ -376,10 +390,10 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
         confirmingEnd = true
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Encerrar a reunião?"
-        alert.informativeText = "A transcrição será apagada."
-        let end = alert.addButton(withTitle: "Encerrar")
-        let cancel = alert.addButton(withTitle: "Cancelar")
+        alert.messageText = loc("Encerrar a reunião?", "End this meeting?")
+        alert.informativeText = loc("A transcrição será apagada.", "The transcript will be erased.")
+        let end = alert.addButton(withTitle: loc("Encerrar", "End"))
+        let cancel = alert.addButton(withTitle: loc("Cancelar", "Cancel"))
         end.hasDestructiveAction = true
         end.keyEquivalent = ""
         cancel.keyEquivalent = "\r"
@@ -422,6 +436,12 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
                              theme: body["theme"] as? String ?? "dark")
         case "openSettings": openSettings(pane: body["pane"] as? String)
         case "openKnowledgeFolder": openKnowledgeFolder()
+        case "setLocale":
+            if let next = body["locale"] as? String {
+                let normalized = next.lowercased().hasPrefix("pt") ? "pt-BR" : "en"
+                UserDefaults.standard.set(normalized, forKey: uiLangKey)
+                makeMenu()
+            }
         case "state":
             let entries = (body["entries"] as? NSNumber)?.intValue ?? 0
             meeting = MeetingState(capturing: body["capturing"] as? Bool ?? false, entries: min(max(entries, 0), 1_000_000))
