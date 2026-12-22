@@ -1,6 +1,6 @@
 {
-  "version": "0.4.6",
-  "build": "25",
+  "version": "0.4.7",
+  "build": "26",
   "stage": "stable",
   "target": {
     "os": "macOS",

@@ -34,7 +34,7 @@ export const EN_STATIC_BY_ID = {
   'ask-submit': { text: 'Answer' },
   'cancel-prepare': { text: 'Cancel' },
   'copy-minutes': { text: 'copy minutes', title: 'Copies meeting minutes as Markdown (on-demand only; nothing written to disk)' },
-  'download-minutes': { text: 'download minutes', title: 'Downloads meeting minutes as Markdown' },
+  'download-minutes': { text: 'download minutes', title: 'Downloads meeting minutes and transcript as Markdown' },
   'new-card': { text: 'new card ↑' },
   'radar-theme': { placeholder: 'Meeting topic (e.g. queue architecture)', 'aria-label': 'Meeting topic' },
   'radar-goal': { placeholder: 'Goal (e.g. align scope and owner)', 'aria-label': 'Meeting goal' },
@@ -83,7 +83,7 @@ export const EN_STATIC_BY_SELECTOR = [
   ['#toggle-steering + span', { text: 'Steer' }],
   ['#toggle-light + span', { text: 'Light mode' }],
   ['.review-text strong', { text: 'Meeting ended' }],
-  ['.review-text span:nth-of-type(1)', { text: 'The transcript exists only in memory. Copy or download the minutes before you quit Deixa.' }],
+  ['.review-text span:nth-of-type(1)', { text: 'The transcript exists only in memory. Download the minutes (they include it) before you quit Deixa.' }],
   ['.review-text span:nth-of-type(2)', { text: 'Save to notes stores decisions and commitments — never the raw transcript.' }],
   ['section[aria-label="Resposta sugerida"] .panel-head h2, section[aria-label="Suggested answer"] .panel-head h2', { text: 'Answer' }],
   ['#ask-presets [data-preset="steer"]', { text: 'What to ask', title: 'Suggest the next sharp move or question' }],
@@ -362,6 +362,14 @@ export function formatCollapseUi(collapsed, ptLabel, locale) {
 export function formatResumeUi(unread, ptLabel, locale) {
   if (normalizeUiLocale(locale) !== 'en') return ptLabel;
   return unread > 0 ? `Jump to latest (${unread})` : 'Jump to latest';
+}
+
+/** Copiar ata e Salvar na base não levam a transcrição: o aviso diz se ela ainda está só na memória. */
+export function formatTranscriptLeftOutUi(unsaved, locale) {
+  const en = normalizeUiLocale(locale) === 'en';
+  if (!unsaved) return en ? 'The transcript is not included.' : 'A transcrição não está incluída.';
+  return en ? 'The transcript is not included and is still unsaved. Use Download minutes to keep it.'
+    : 'A transcrição não está incluída e continua sem salvar. Para guardar, use Baixar ata.';
 }
 
 export const EN_SNIPPETS = {

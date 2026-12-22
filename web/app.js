@@ -1,7 +1,7 @@
 import {
   ASK_SHORTCUT_HINT, AGENT_INCLUDE_KEYS, AGENT_STORAGE_KEY, CONTEXT_VISIBLE, actionTagLabel, agentButtonView, agentChoices, agentChoicesSignature, dropRetractedContext, engineTagLabel, formatClock, isPreviewCurrent, agentErrorView, agentFormKey, agentIncludeView, agentPayload, agentPreviewButtonView, agentPreviewNotes, agentPrimaryView, agentSuccessText, clampMinutes, egressWarning, instructionCounter, isAgentShortcut, NEW_MEETING_CONFIRM, RADAR_NOTE_MS, addToast, anchoredScrollTop, answerOutcome, asrStalledAlert, collapseLabel, connectionAlert, contextItemView, contextMoreLabel, contextSectionView, mergeContextItems,
   createBridge, copyText, answerPlaceholder, answerWaitLabel, briefFormView, errorMessage, exportMark, exportView, featureView, footerLine, reloadMessage,
-  ignoreToggle, insightsSummary, isNearEnd, isReview, kbEmptyView, nativeState, needsStartConfirm, previousAnswer, pruneToasts, radarMetaLine,
+  ignoreToggle, insightsSummary, createDownloadLedger, unsavedEntries, isNearEnd, isReview, kbEmptyView, nativeState, needsStartConfirm, previousAnswer, pruneToasts, radarMetaLine,
   radarPlaceholders, resumeLabel, saveBaseView, saveErrorMessage, savedMessage, shortcutAction, showNewCardNotice, splitAnswer, statusLine, stripCitations, toggleView, transcriptEmptyText, answerDoneLabel,
 } from './meeting-ui.js';
 import { initDeixaFeatures } from './features-ui.js';
@@ -9,7 +9,7 @@ import {
   EN_SNIPPETS, applyDomLocale, formatActionTagUi, formatAnswerDoneUi, formatAnswerPlaceholderUi,
   formatArchiveUi, formatEraseConfirmUi, formatAutopilotUi, formatPilotConfirmUi, formatPilotNoticeUi, formatCollapseUi, formatContextSectionUi, formatExportHintsUi, formatFooterUi,
   formatInsightGroupsUi, formatInsightsSummaryUi, formatKbEmptyUi, formatOwnerUi, formatRadarMetaUi,
-  formatRadarPlaceholdersUi, formatResumeUi, formatSaveBaseUi, formatStatusUi, formatToggleUi,
+  formatRadarPlaceholdersUi, formatResumeUi, formatSaveBaseUi, formatStatusUi, formatToggleUi, formatTranscriptLeftOutUi,
   formatTranscriptEmptyUi, formatWhoUi, normalizeUiLocale,
 } from './i18n.js';
 
@@ -89,7 +89,7 @@ let lastPilot = null;
 let lastArchiveKey = '';
 // Reuniões anteriores já exportadas: sessão -> número de trechos na hora em que foi salva.
 const savedMarks = new Map();
-let pendingArchive = null;
+const downloads = createDownloadLedger();
 let activeAnswerId = null;
 let answerBody = null;
 let answerRaw = '';
@@ -100,7 +100,7 @@ let uiLocale = 'pt-BR';
 const isEn = () => uiLocale === 'en';
 let demoPending = false;
 let stoppedAt = -Infinity;
-// Marca da última exportação (cópia ou download): o app nativo só avisa ao fechar o que não foi salvo.
+// Marca da última exportação da transcrição (cópia dela ou download da ata): o app nativo só avisa ao fechar o que não foi salvo.
 let exported = null;
 // "Salvar na base": pedido em andamento e a reunião (id) já salva, para o rótulo voltar sozinho numa reunião nova.
 let savePending = false;
@@ -145,11 +145,22 @@ function syncNative(state) {
   bridge.send('state', payload);
 }
 
+/** A transcrição saiu do app até `segments`; um download antigo que termina depois não recua a marca. */
+function applyMark({ sessionId, segments }) {
+  const saved = Math.max(segments, savedMarks.get(sessionId) ?? 0);
+  savedMarks.set(sessionId, saved);
+  if (sessionId === lastState?.sessionId) exported = { sessionId, segments: saved };
+  if (lastState) syncNative(lastState);
+}
+
 function markExported() {
-  if (!lastState) return;
-  exported = exportMark(lastState);
-  savedMarks.set(exported.sessionId, exported.segments);
-  syncNative(lastState);
+  if (lastState) applyMark(exportMark(lastState));
+}
+
+/** Depois de um envio sem as falas (cópia da ata, nota na base). */
+function transcriptLeftOut(sessionId = lastState?.sessionId) {
+  const unsaved = sessionId !== lastState?.sessionId || unsavedEntries(lastState, exported) > 0;
+  return formatTranscriptLeftOutUi(unsaved, uiLocale);
 }
 
 /** Avisa uma vez por mudança: começou, terminando, terminou. */
@@ -167,10 +178,6 @@ function pilotNotice(before, after) {
   return after.owned && !before.owned ? 'started' : '';
 }
 
-function markArchiveSaved({ id, segments }) {
-  savedMarks.set(id, segments);
-  if (lastState) syncNative(lastState);
-}
 
 /** O id é lido antes da pergunta: se outra reunião começar enquanto ela está aberta, só esta é apagada. */
 async function eraseMeeting(path, body) {
@@ -196,7 +203,10 @@ function renderArchive(items) {
     link.download = '';
     link.textContent = item.action;
     link.setAttribute('aria-label', `${item.action} ${item.label}`);
-    link.addEventListener('click', () => { if (bridge.available) pendingArchive = item; else markArchiveSaved(item); });
+    link.addEventListener('click', () => {
+      if (bridge.available) downloads.archived(item.id, item.segments);
+      else applyMark({ sessionId: item.id, segments: item.segments });
+    });
     const erase = document.createElement('button');
     erase.type = 'button';
     erase.className = 'ghost';
@@ -361,9 +371,8 @@ elements.reviewSave.addEventListener('click', async () => {
   try {
     const result = await post('/api/knowledge/save-meeting', { sessionId });
     savedSession = sessionId;
-    // Reunião preservada na base conta como exportada: fechar a janela não pede confirmação.
-    if (lastState?.sessionId === sessionId) markExported();
-    notify({ level: 'info', message: savedMessage(result) });
+    // A nota não leva as falas: a reunião continua contando como não salva.
+    notify({ level: 'info', message: `${savedMessage(result)} · ${transcriptLeftOut(sessionId)}` });
   } catch (error) { notify({ level: 'error', message: saveErrorMessage(error) }); }
   finally { savePending = false; renderSave(); }
 });
@@ -481,15 +490,19 @@ elements.autopilot.addEventListener('click', async () => {
   finally { elements.autopilot.disabled = false; }
 });
 
+// As falas vêm do servidor: depois de recarregar ou reconectar, a tela só tem as últimas.
 elements.copyTranscript.addEventListener('click', async () => {
-  const text = [...elements.transcript.querySelectorAll('.line:not(.draft)')]
-    .map((line) => `${line.querySelector('.who').textContent}: ${line.querySelector('.text').textContent}`).join('\n');
-  if (!text) { notify({ level: 'info', message: 'Ainda não há transcrição para copiar.' }); return; }
+  const mark = lastState ? exportMark(lastState) : null;
   try {
+    const response = await fetch('/api/transcript', { cache: 'no-store' });
+    if (!response.ok) throw new Error('falha');
+    const { sessionId, transcript } = await response.json();
+    const text = transcript.map((entry) => `${formatWhoUi(entry.speaker, uiLocale)}: ${entry.text}`).join('\n');
+    if (!text) { notify({ level: 'info', message: 'Ainda não há transcrição para copiar.' }); return; }
     await copyText(text, { bridge, clipboard: navigator.clipboard });
-    markExported();
+    if (sessionId === mark?.sessionId) applyMark(mark);
     notify({ level: 'info', message: 'Transcrição copiada.' });
-  } catch { notify({ level: 'error', message: 'Não foi possível copiar. Selecione o texto e use ⌘C.' }); }
+  } catch { notify({ level: 'error', message: 'Não foi possível copiar. Tente de novo.' }); }
 });
 
 /** Copia sem o enfeite: o texto que ele FALA, nao o selo nem o rotulo da tela. */
@@ -522,13 +535,14 @@ async function copiarAta(botao, rotulo) {
   try {
     const response = await fetch('/api/ata', { cache: 'no-store' });
     if (!response.ok) throw new Error('falha');
-    if (await copiar(await response.text(), botao, rotulo)) markExported();
+    if (await copiar(await response.text(), botao, rotulo)) notify({ level: 'info', message: transcriptLeftOut() });
   } catch { notify({ level: 'error', message: 'Não foi possível gerar a ata.' }); }
 }
 elements.copyMinutes.addEventListener('click', () => copiarAta(elements.copyMinutes, 'copiar ata'));
 elements.reviewCopy.addEventListener('click', () => copiarAta(elements.reviewCopy, 'Copiar ata'));
 
 // No app nativo o "Salvar como" avisa quando o arquivo foi gravado; no navegador o clique já basta.
+// Só a ata baixada leva a transcrição: respostas e diagrama nunca marcam a reunião.
 for (const link of [elements.downloadMinutes, elements.reviewDownload, elements.exportAnswers]) {
   link.addEventListener('click', (event) => {
     if (link.getAttribute('aria-disabled') === 'true') {
@@ -536,15 +550,17 @@ for (const link of [elements.downloadMinutes, elements.reviewDownload, elements.
       notify({ level: 'info', message: link === elements.exportAnswers ? EXPORT_HINTS.answers : EXPORT_HINTS.minutes });
       return;
     }
-    if (!bridge.available && link !== elements.exportAnswers) markExported();
+    if (link === elements.exportAnswers || !lastState) return;
+    if (bridge.available) {
+      link.href = downloads.current(exportMark(lastState));
+      setTimeout(() => { link.href = '/api/ata-completa'; }); // o numero vale so para este clique
+    }
+    else markExported();
   });
 }
-// Qualquer outro download anula o "Salvar como" de uma reunião anterior que ficou sem resposta.
-document.addEventListener('click', (event) => { if (event.target.closest?.('a[download]')) pendingArchive = null; }, true);
 window.addEventListener('deixa:saved', (event) => {
-  if (pendingArchive) markArchiveSaved(pendingArchive);
-  else markExported();
-  pendingArchive = null;
+  const mark = downloads.take(event.detail?.path);
+  if (mark) applyMark(mark);
   notify({ level: 'info', message: `Salvo: ${event.detail?.name ?? 'arquivo'}` });
 });
 

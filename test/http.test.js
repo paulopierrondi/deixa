@@ -41,6 +41,18 @@ test('ata de reunião anterior sai por caminho próprio e exige credencial', asy
   assert.equal(await response.text(), '# ata 11111111-2222-3333-4444-555555555555\n');
 });
 
+test('a ata com a transcrição sai por caminho próprio, com credencial e sem parâmetros', async (t) => {
+  const f = await fixture(t);
+  for (const path of ['/api/ata-completa', '/api/ata-completa/7']) {
+    assert.equal((await fetch(`${f.origin}${path}`)).status, 401);
+    const response = await fetch(`${f.origin}${path}`, { headers: f.headers });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-disposition'), /attachment/);
+    assert.equal(await response.text(), '# completa\n');
+  }
+  assert.equal((await fetch(`${f.origin}/api/ata-completa?n=1`, { headers: f.headers })).status, 400);
+});
+
 test('JSON/tipos/campos/tamanho inválidos são contidos e servidor continua atendendo', async (t) => {
   const f = await fixture(t);
   for (const body of ['{', 'null', '[]', '{"question":12}', '{"question":"x","unknown":true}', '{"question":"x","toString":"x"}', '{"__proto__":{}}']) {

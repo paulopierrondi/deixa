@@ -43,8 +43,10 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
-## What Ships in v0.4.6
+## What Ships in v0.4.7
 
+> **No more silently lost transcripts:** **Download minutes** now includes the full transcript, and only an action that actually takes the transcript out of the app counts as saved. **Copy minutes** and **Save decisions to KB** tell you they leave it out, and Deixa keeps warning you on quit.
+>
 > **Automatic capture (off by default):** turn on **Automático / Automatic** once and Deixa starts transcribing when a call begins and stops when it ends. A call means one app using the microphone and playing sound at the same time. A new meeting no longer erases the previous one: it moves to **Earlier meetings**, in memory only.
 >
 > **Better transcription:** speech is now cut at natural pauses instead of mid-word at 6 seconds, quiet voices are no longer dropped, and keyboard noise no longer turns into made-up text.
@@ -179,7 +181,7 @@ DEEPSEEK_API_KEY="your-key" ./scripts/set-keychain-deepseek.sh
 - **Muting yourself in the call app does not mute Deixa.** Press **Stop capture** to keep a side conversation out of the transcript.
 - **Local-only default (zero egress):** by default (`provider: ollama` on `127.0.0.1`), audio, Whisper transcription, Apple Vision OCR, BM25 knowledge retrieval, and LLM answers stay strictly on your Mac — **no meeting content leaves loopback**.
 - **Ephemeral RAM-only meeting state — and every explicit disk write:** audio, transcripts, pasted screenshots, and visuals stay in memory and vanish when you reset the session or close the app. The **only** paths that write meeting-derived text to disk are explicit user actions:
-  1. **Manual exports:** `Copy/Download minutes` (downloads Markdown via browser/WKWebView) and `Save decisions to KB` (writes structured Markdown into your configured knowledge folder).
+  1. **Manual exports:** `Download minutes` (Markdown that includes the full transcript, saved via browser/WKWebView; `Copy minutes` puts the minutes on the clipboard without it, so the meeting still counts as unsaved) and `Save decisions to KB` (writes structured Markdown into your configured knowledge folder).
   2. **Explicit Agent Handoff (`⌘⇧A` / `Mandar para agente`, `src/agents.js`):** after you inspect the preview and explicitly approve sending meeting content, Deixa creates a `0700` folder (`agentes/<slug>` or `<workspace>/.deixa/<slug>` with `.gitignore` `*`) and writes `PEDIDO.md`, `PROMPT.txt`, optional `CONTEXTO.md` (only the sections you checked — `knowledge/confidencial/` items are omitted), and `abrir-agente.command`. **Retention:** these handoff files are **not deleted automatically** when the meeting session ends or the app closes; they stay on disk until you delete the folder.
 - **Automatic redaction boundaries (`src/egress-guard.js`):** when you opt into remote mode (`DeepSeek`) or agent handoff, Deixa applies best-effort redaction for common credential patterns, spoken passwords, and valid mod-11 CPF/CNPJ numbers plus your local `sensitive-guard.txt` blocklist. Automatic redaction is a **defense-in-depth safety net, not a guarantee** — never enable remote mode or cloud agents on regulated or confidential meetings.
 - **Strict loopback HTTP/SSE:** local server binds strictly to `127.0.0.1` with `HttpOnly` per-session token cookies, same-origin enforcement, and strict CSP (`script-src 'self'`).

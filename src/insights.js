@@ -438,6 +438,8 @@ export class InsightEngine extends EventEmitter {
     clearInterval(this.timer);
     this.timer = null;
     this.epoch += 1;
+    // O ciclo cortado nao leu as falas dele: voltam para a fila (reset() zera tudo depois).
+    if (this.cycle) this.consumedId = this.cycle.idAntes;
     this.cycle = null;
     this.holdUntil = 0;
     for (const controller of this.controllers) controller.abort();

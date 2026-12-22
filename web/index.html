@@ -77,12 +77,12 @@
         <div id="review-banner" class="review-banner" role="status" hidden>
           <div class="review-text">
             <strong>Reunião encerrada</strong>
-            <span>A transcrição só existe na memória. Copie ou baixe a ata antes de fechar a Deixa.</span>
+            <span>A transcrição só existe na memória. Baixe a ata (ela inclui a transcrição) antes de fechar a Deixa.</span>
             <span>Salvar na base guarda decisões e compromissos — nunca a transcrição.</span>
           </div>
           <div class="review-actions">
             <button id="review-copy" type="button">Copiar ata</button>
-            <a id="review-download" class="ghost" href="/api/ata" download>Baixar ata</a>
+            <a id="review-download" class="ghost" href="/api/ata-completa" download>Baixar ata</a>
             <button id="review-save" type="button">Salvar na base</button>
             <button id="review-agent" type="button" aria-haspopup="dialog">Mandar para agente</button>
             <button id="review-new" type="button">Nova reunião</button>
@@ -166,7 +166,7 @@
         </div>
         <div class="radar-tools">
           <button id="copy-minutes" type="button" class="ghost" title="Copia a ata em Markdown (só por pedido seu; nada é gravado em disco)">copiar ata</button>
-          <a id="download-minutes" class="ghost" href="/api/ata" download title="Baixa a ata em Markdown">baixar ata</a>
+          <a id="download-minutes" class="ghost" href="/api/ata-completa" download title="Baixa a ata e a transcrição em Markdown">baixar ata</a>
         </div>
 
         <p id="radar-note" class="radar-note" role="alert" hidden></p>

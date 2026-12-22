@@ -42,6 +42,29 @@ export function exportMark(state) {
   return { sessionId: state.sessionId, segments: state.stats?.segments ?? 0 };
 }
 
+/**
+ * Downloads pedidos e ainda sem arquivo gravado, por caminho: o app nativo devolve o caminho do que
+ * terminou e só a marca daquele pedido vale. "Salvar como" cancelado nunca volta.
+ */
+export function createDownloadLedger() {
+  const pending = new Map();
+  let serial = 0;
+  return {
+    /** Ata da reunião atual: um caminho por clique, para pedidos sobrepostos não se misturarem. */
+    current(mark) {
+      const path = `/api/ata-completa/${++serial}`;
+      pending.set(path, mark);
+      return path;
+    },
+    archived(id, segments) { pending.set(`/api/ata/${encodeURIComponent(id)}`, { sessionId: id, segments }); },
+    take(path) {
+      const mark = pending.get(path) ?? null;
+      pending.delete(path);
+      return mark;
+    },
+  };
+}
+
 export function unsavedEntries(state, mark) {
   const entries = state?.transcriptEntries ?? 0;
   if (entries === 0) return 0;
@@ -205,7 +228,7 @@ const SAVE_ERRORS = {
   session_changed: 'A reunião mudou. Nada foi salvo.',
   empty_meeting: 'Não há falas nesta reunião para resumir.',
   busy: 'Já estou salvando. Espere terminar.',
-  nothing_to_save: 'Nada para guardar: o Radar não registrou decisões, compromissos nem assuntos. Use Copiar ata.',
+  nothing_to_save: 'Nada para guardar: o Radar não registrou decisões, compromissos nem assuntos. Use Baixar ata.',
   write_failed: 'Não consegui gravar na pasta da base. Confira a pasta e tente de novo.',
 };
 

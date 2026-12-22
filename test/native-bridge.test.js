@@ -66,6 +66,8 @@ test('downloads viram "Salvar como" com nome do servidor e pasta Downloads', () 
   assert.match(swift, /func downloadDidFinish\(/);
   assert.match(swift, /deixa:saved/);
   assert.match(app, /addEventListener\('deixa:saved'/);
+  assert.match(swift, /download\.originalRequest\?\.url\?\.path/);
+  assert.match(swift, /path: \\\(list\)\[1\]/);
 });
 
 test('menus: Editar, Visualizar e Janela com os atalhos padrão do macOS', () => {

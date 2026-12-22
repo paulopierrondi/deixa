@@ -136,6 +136,8 @@ export function createApp({ runtime, root, instanceId = '' }) {
   }
 
   function serveDynamic(response, path) {
+    // A ata baixada leva a transcricao. O numero no caminho identifica o clique (sem query string).
+    if (/^\/api\/ata-completa(\/\d{1,9})?$/.test(path)) { download(response, runtime.minutes('completa')); return true; }
     const earlier = /^\/api\/ata\/([a-z0-9-]{8,64})$/i.exec(path);
     if (earlier) { download(response, runtime.minutes('ata', earlier[1])); return true; }
     const att = /^\/api\/attachments\/([a-z0-9-]{8,64})$/i.exec(path);

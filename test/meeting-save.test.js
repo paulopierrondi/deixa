@@ -270,3 +270,55 @@ test('nota dentro do limite é indexada e não carrega aviso', async (t) => {
   assert.equal(result.indexed, undefined);
   assert.equal(runtime.knowledge.chunks.some(chunk => chunk.source === result.file), true);
 });
+
+test('a ata baixada leva a transcrição; a copiada não; a anterior não a repete', async (t) => {
+  const { runtime } = setup(t);
+  await meeting(runtime);
+  const copied = runtime.minutes('ata');
+  const full = runtime.minutes('completa');
+  assert.equal(copied.markdown.includes(FALA_PRIVADA), false);
+  assert.ok(full.markdown.startsWith(copied.markdown.trimEnd()));
+  assert.ok(full.markdown.includes('## Transcrição'));
+  assert.ok(full.markdown.includes(FALA_PRIVADA));
+  assert.equal(full.filename, copied.filename);
+  runtime.archiveCurrent();
+  const earlier = runtime.minutes('ata', runtime.session.id).markdown;
+  assert.equal(earlier.split('## Transcrição').length, 2);
+  assert.equal(earlier, full.markdown);
+});
+
+test('Salvar na base extrai as falas não lidas mesmo com o Radar já preenchido', async (t) => {
+  const { runtime, root, calls } = setup(t);
+  const id = await meeting(runtime);
+  runtime.insights.state.topics.push({ key: 'antigo', label: 'assunto antigo', mentions: 1 });
+  const result = await runtime.saveMeeting(id);
+  assert.equal(result.extracted, true);
+  assert.ok(calls.length >= 1);
+  assert.ok(read(root, result.file).includes(FALA_DECISAO));
+});
+
+test('parar o Radar com um ciclo em andamento devolve as falas para a fila', async (t) => {
+  let started;
+  const running = new Promise((resolve) => { started = resolve; });
+  const provider = { label: 'fake', stream: async () => ({ text: '', usage: {} }), complete: () => { started(); return new Promise(() => {}); } };
+  const { runtime } = setup(t, { provider });
+  await meeting(runtime);
+  const { insights, session: { transcript } } = runtime;
+  insights.consumedId = transcript[0].id;
+  const cycle = insights.run(transcript);
+  await running;
+  insights.stop();
+  await cycle;
+  assert.equal(insights.consumedCount(transcript), 1);
+  const again = insights.run(transcript);
+  insights.reset();
+  await again;
+  assert.equal(insights.consumedId, null);
+});
+
+test('a call de exemplo já vem lida pelo Radar: salvar não chama o modelo', async (t) => {
+  const { runtime, calls } = setup(t);
+  await runtime.loadDemoSession('pt-BR');
+  await runtime.saveMeeting(runtime.session.id);
+  assert.equal(calls.length, 0);
+});

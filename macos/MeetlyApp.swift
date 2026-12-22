@@ -636,9 +636,11 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
             showNotice("Não foi possível salvar o arquivo: \(error.localizedDescription)")
             return
         }
-        guard let name = try? JSONSerialization.data(withJSONObject: [url.lastPathComponent]),
-              let list = String(data: name, encoding: .utf8) else { return }
-        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('deixa:saved', {detail: {name: \(list)[0]}}))")
+        // O caminho diz à página qual pedido terminou (o nome do arquivo é escolhido pelo usuário).
+        let source = download.originalRequest?.url?.path ?? ""
+        guard let data = try? JSONSerialization.data(withJSONObject: [url.lastPathComponent, source]),
+              let list = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('deixa:saved', {detail: {name: \(list)[0], path: \(list)[1]}}))")
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {

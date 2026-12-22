@@ -27,7 +27,7 @@ import { AgentService, loadAgentsConfig } from './agents.js';
 import { KnowledgeFeed } from './knowledge-feed.js';
 import { SpeechChunker } from './vad.js';
 import { AutoDriver, readActivity } from './autopilot.js';
-import { MeetingArchive } from './archive.js';
+import { MeetingArchive, transcriptSection } from './archive.js';
 import { Preferences } from './preferences.js';
 import { EgressPolicy, endpoint, isTrustedLocal } from './policy.js';
 import { PRESETS, createProvider } from './providers/index.js';
@@ -431,6 +431,7 @@ class MeetingRuntime extends EventEmitter {
     for (const entry of demo.transcript) this.session.addTranscript(entry);
     this.insights.state = demo.state;
     this.insights.briefings = demo.briefings;
+    this.insights.consumedId = this.session.transcript.at(-1)?.id ?? null; // o exemplo ja vem lido
     this.session.stats.insightRuns = 1;
     this.session.stats.briefings = demo.briefings.length;
     this.send('insight', { state: publicState(this.insights.state) });
@@ -478,8 +479,10 @@ class MeetingRuntime extends EventEmitter {
     const markdown = kind === 'respostas'
       ? buildAnswersExport({ answers, transcript, locale: this.locale })
       : buildMinutes({ state: this.insights.state, transcript, answers, briefings: this.insights.briefings, steering, locale: this.locale });
+    // "completa" e o arquivo baixado: leva as falas. A copiada ("ata") vai para e-mail, sem elas.
+    const full = kind === 'completa' && transcript.length ? `${markdown.trimEnd()}\n\n${transcriptSection(transcript, this.locale)}` : markdown;
     const filename = minutesFilename(transcript[0]?.at ?? Date.now(), { locale: this.locale, kind });
-    return { markdown, filename };
+    return { markdown: full, filename };
   }
 
   getInsights() { return { state: publicState(this.insights.state), briefings: this.insights.briefings }; }
@@ -691,7 +694,9 @@ class MeetingRuntime extends EventEmitter {
 
   /** `extracted:false` sempre traz o motivo: radar (já havia), provider (modelo não confiável), timeout, error, incomplete. */
   async extractForSave() {
-    if (!radarIsEmpty(this.insights)) return { extracted: false, reason: 'radar' };
+    // Falas que o Radar nao leu (ciclo cortado no Parar) entram mesmo com o Radar ja preenchido.
+    const unread = this.insights.consumedCount(this.session.transcript) < this.session.transcript.length;
+    if (!unread && !radarIsEmpty(this.insights)) return { extracted: false, reason: 'radar' };
     if (!this.trustedLocal) return { extracted: false, reason: 'provider' };
     const result = await extractInsights(this.insights, this.session.transcript);
     return result.ok ? { extracted: true } : { extracted: false, reason: result.reason };
@@ -701,7 +706,7 @@ class MeetingRuntime extends EventEmitter {
     const { transcript, answers } = this.session;
     const at = transcript[0]?.at ?? Date.now();
     const note = buildMeetingNote({ state: this.insights.state, answers, briefings: this.insights.briefings, at });
-    if (note.sections === 0) throw new HttpError(409, 'Nada para guardar: o Radar não registrou decisões, compromissos nem assuntos. Copie a ata se quiser o resto.', 'nothing_to_save');
+    if (note.sections === 0) throw new HttpError(409, 'Nada para guardar: o Radar não registrou decisões, compromissos nem assuntos. Baixe a ata se quiser o resto.', 'nothing_to_save');
     // A raiz vem da configuração: com modelo não confiável o índice nem lista a raiz, mas a nota ainda é gravada.
     // Re-salvar a mesma reunião sobrescreve o mesmo arquivo, mesmo que o assunto principal mude.
     const filename = this.savedMeetings.get(sessionId) ?? meetingNoteFilename(at, this.insights.state);
