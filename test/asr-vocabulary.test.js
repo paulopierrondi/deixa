@@ -122,3 +122,17 @@ test('arquivo de vocabulário com um termo por linha vira lista separada por ví
   assert.equal(buildAsrPrompt(prompt).curated, 3);
   rmSync(join(file, '..'), { recursive: true, force: true });
 });
+
+test('0.4.3: idioma "interface" segue a tela (pt fixo, ingles automatico) e o explicito vence', async () => {
+  const mk = language => createRuntime({ ...config, locale: 'pt-BR', knowledge: { ...config.knowledge, paths: [mkdtempSync(join(tmpdir(), 'kb-'))] },
+    asr: { ...config.asr, language }, copilot: { ...config.copilot, provider: 'ollama', model: 'llama3.1:8b' } }, {});
+  const auto = mk('interface');
+  const sent = [];
+  auto.whisper.fetchImpl = async (_url, { body }) => { sent.push(/name="language"\r\n\r\n(\w+)/.exec(body.toString('latin1'))[1]); return new Response(JSON.stringify({ text: 'ok' }), { status: 200 }); };
+  await auto.whisper.transcribe(new Int16Array(1600));
+  auto.setLocale('en');
+  await auto.whisper.transcribe(new Int16Array(1600));
+  assert.deepEqual(sent, ['pt', 'auto']);
+  assert.equal(mk('es').asrLanguage(), 'es');
+  await auto.close();
+});

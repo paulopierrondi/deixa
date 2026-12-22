@@ -33,7 +33,7 @@ import { MeetingSession, abortable } from './session.js';
 import { ECHO_DEFAULTS, isEcho } from './echo.js';
 import { HttpError } from './http-app.js';
 import { captureExitFailure, startFailure } from './failures.js';
-import { defaultLocale, msg, normalizeLocale } from './i18n.js';
+import { defaultLocale, isEnglish, msg, normalizeLocale } from './i18n.js';
 import { buildDemoSession } from './demo-session.js';
 
 const execFileAsync = promisify(execFile);
@@ -75,7 +75,7 @@ class MeetingRuntime extends EventEmitter {
     this.session = new MeetingSession({}, { echo: config.echo });
     this.capture = adapters.capture ?? new AudioCapture(config.capture);
     this.asrVocabulary = buildAsrPrompt(config.asr.prompt);
-    this.whisper = adapters.whisper ?? new WhisperClient(config.asr, { promptProvider: () => this.asrPrompt() });
+    this.whisper = adapters.whisper ?? new WhisperClient(config.asr, { promptProvider: () => this.asrPrompt(), languageProvider: () => this.asrLanguage() });
     const trusted = config.copilot.provider === 'ollama' && isTrustedLocal('llm', config.copilot.baseUrl || PRESETS.ollama.baseUrl);
     this.trustedLocal = trusted;
     this.savedMeetings = new Map();
@@ -252,6 +252,13 @@ class MeetingRuntime extends EventEmitter {
     };
   }
 
+  /** Idioma do whisper: o configurado ou, em 'interface', o da tela. Em ingles fica auto, para calls mistas. */
+  asrLanguage() {
+    const { language } = this.config.asr;
+    if (language !== 'interface') return language;
+    return isEnglish(this.locale) ? 'auto' : 'pt';
+  }
+
   /** Modelo local em uso: o do Modo leve, quando ligado, ou o configurado. */
   localModel() {
     const cfg = this.config.copilot;
@@ -365,7 +372,7 @@ class MeetingRuntime extends EventEmitter {
       startedAt: this.session.transcript[0]?.at ?? null,
       sessionEpoch: this.session.epoch,
       config: { provider: cfg.copilot.provider, model: this.localModel() || 'não definido', lightMode: this.lightMode, modelState: this.lane?.state ?? null,
-        effort: cfg.copilot.effort, fast: cfg.copilot.fast, language: cfg.asr.language, insights: this.features.insights, autoAnswer: this.features.autoAnswer, liveContext: this.features.liveContext, steering: this.features.steering, mode: this.context.mode,
+        effort: cfg.copilot.effort, fast: cfg.copilot.fast, language: this.asrLanguage(), insights: this.features.insights, autoAnswer: this.features.autoAnswer, liveContext: this.features.liveContext, steering: this.features.steering, mode: this.context.mode,
         captureSystem: cfg.capture.system, captureMic: cfg.capture.mic } };
   }
 

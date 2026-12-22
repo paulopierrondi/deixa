@@ -59,6 +59,7 @@ export const config = {
     url: process.env.MEETLY_WHISPER_URL || 'http://127.0.0.1:8178',
     binary: process.env.MEETLY_WHISPER_BIN || '/opt/homebrew/bin/whisper-server',
     model: process.env.MEETLY_WHISPER_MODEL || defaultWhisperModel(),
+    // 'interface': pt com a tela em portugues, auto em ingles (WhisperClient recebe o idioma do runtime).
     language: process.env.MEETLY_LANGUAGE || 'pt',
     autostart: bool('MEETLY_WHISPER_AUTOSTART', true),
     threads: num('MEETLY_WHISPER_THREADS', 6, 1, 64),
@@ -84,18 +85,21 @@ export const config = {
     minSpeechMs: 1200,
   },
 
-  // Corte de fala. Valores em ms salvo indicacao contraria.
+  // Corte de fala. Valores em ms salvo indicacao contraria. Medido na 0.4.3 (16 falas corridas, 6 vozes):
+  // teto de 6 s cortava palavra no meio (erro 15,2% -> 7,9% esperando a pausa); piso de 0,006 descartava
+  // voz baixa (erro 45,1% -> 10,2% a -46 dBFS). O piso baixo so e seguro com `minVoicedMs`.
   vad: {
     sampleRate: 16_000,
     frameMs: 20,
     silenceMs: num('MEETLY_VAD_SILENCE_MS', 700, 1, 10000),
     minSpeechMs: num('MEETLY_VAD_MIN_SPEECH_MS', 400, 1, 10000),
     maxSegmentMs: num('MEETLY_VAD_MAX_SEGMENT_MS', 15_000, 1, 20000),
-    softSegmentMs: num('MEETLY_VAD_SOFT_SEGMENT_MS', 8000, 0, 20000),
+    softSegmentMs: num('MEETLY_VAD_SOFT_SEGMENT_MS', 6000, 0, 20000),
     softSilenceMs: num('MEETLY_VAD_SOFT_SILENCE_MS', 200, 1, 10000),
     preRollMs: num('MEETLY_VAD_PREROLL_MS', 300, 0, 1000),
     noiseFloorMultiplier: num('MEETLY_VAD_NOISE_MULTIPLIER', 3),
-    absoluteFloor: num('MEETLY_VAD_ABSOLUTE_FLOOR', 0.006),
+    absoluteFloor: num('MEETLY_VAD_ABSOLUTE_FLOOR', 0.002),
+    minVoicedMs: num('MEETLY_VAD_MIN_VOICED_MS', 40, 0, 1000),
   },
 
   copilot: {

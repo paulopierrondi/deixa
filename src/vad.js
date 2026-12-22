@@ -1,3 +1,5 @@
+import { voicedMs } from './voice.js';
+
 /**
  * Corte de fala por energia com piso de ruido adaptativo.
  *
@@ -23,6 +25,8 @@ export class SpeechChunker {
     this.preRollFrames = Math.ceil(options.preRollMs / options.frameMs);
     this.noiseFloorMultiplier = options.noiseFloorMultiplier;
     this.absoluteFloor = options.absoluteFloor;
+    // Trecho com menos voz que isto e ruido e nao vai ao ASR; 0 desliga.
+    this.minVoicedMs = options.minVoicedMs ?? 0;
     this.onSegment = onSegment;
 
     this.pending = new Int16Array(0);
@@ -61,6 +65,7 @@ export class SpeechChunker {
       samples.set(frame, offset);
       offset += frame.length;
     }
+    if (!this.#hasVoice(samples)) return null;
     return { samples, startedAt: this.active.startedAt, durationMs };
   }
 
@@ -104,6 +109,10 @@ export class SpeechChunker {
     this.active = null;
   }
 
+  #hasVoice(samples) {
+    return !this.minVoicedMs || voicedMs(samples, this.minVoicedMs) >= this.minVoicedMs;
+  }
+
   #emit() {
     const frames = this.active.frames;
     const total = frames.reduce((sum, frame) => sum + frame.length, 0);
@@ -113,6 +122,7 @@ export class SpeechChunker {
       samples.set(frame, offset);
       offset += frame.length;
     }
+    if (!this.#hasVoice(samples)) return;
     this.onSegment({
       samples,
       startedAt: this.active.startedAt,

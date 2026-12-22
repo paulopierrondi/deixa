@@ -12,8 +12,10 @@ import { EgressPolicy, networkSignal, boundedResponse } from './policy.js';
 const coded = (code, message) => Object.assign(new Error(message), { code });
 
 export class WhisperClient {
-  constructor(config, { fetchImpl = fetch, promptProvider = null } = {}) {
+  constructor(config, { fetchImpl = fetch, promptProvider = null, languageProvider = null } = {}) {
     this.config = config;
+    /** Lido a cada trecho: trocar o idioma da tela no meio da reuniao ja vale para a proxima fala. */
+    this.language = languageProvider ?? (() => this.config.language);
     this.promptProvider = promptProvider;
     this.fetchImpl = fetchImpl;
     this.policy = new EgressPolicy();
@@ -99,7 +101,7 @@ export class WhisperClient {
     const body = multipart(boundary, wav, {
       temperature: '0',
       response_format: 'json',
-      language: this.config.language,
+      language: this.language(),
     });
 
     const response = boundedResponse(await this.fetchImpl(this.policy.assert('asr', new URL('/inference', url).href), {

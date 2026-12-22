@@ -5,8 +5,8 @@ import { nativeEnvironment } from '../src/native-config.js';
 test('a sessão nativa usa transcrição local e inicia sem IA automática', () => {
   const env = nativeEnvironment('/Users/test');
   assert.equal(env.MEETLY_PORT, '5289');
-  assert.equal(env.MEETLY_LANGUAGE, 'auto');
-  assert.equal(env.MEETLY_VAD_MAX_SEGMENT_MS, '6000');
+  assert.equal(env.MEETLY_LANGUAGE, 'interface');
+  assert.equal(env.MEETLY_VAD_MAX_SEGMENT_MS, undefined, 'teto de 6 s cortava palavra no meio');
   assert.equal(env.MEETLY_AUTO_ANSWER, '0');
   assert.equal(env.MEETLY_INSIGHTS, '0');
   assert.equal(env.MEETLY_PROVIDER, 'ollama');

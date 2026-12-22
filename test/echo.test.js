@@ -95,7 +95,7 @@ test('repeticao em loop do whisper vira uma copia so; frase normal fica intacta'
 
 const vad = { sampleRate: 16_000, frameMs: 20, silenceMs: 400, minSpeechMs: 100, maxSegmentMs: 15_000, preRollMs: 0,
   noiseFloorMultiplier: 3, absoluteFloor: 0.006 };
-const loud = ms => Int16Array.from({ length: (16_000 * ms) / 1000 }, (_, i) => (i % 2 ? 8000 : -8000));
+const loud = ms => Int16Array.from({ length: (16_000 * ms) / 1000 }, (_, i) => (i % 80 < 40 ? 8000 : -8000));
 
 test('snapshot devolve o trecho aberto sem fechar o segmento', () => {
   const segments = [];

@@ -43,8 +43,10 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
-## What Ships in v0.4.2
+## What Ships in v0.4.3
 
+> **Better transcription:** speech is now cut at natural pauses instead of mid-word at 6 seconds, quiet voices are no longer dropped, and keyboard noise no longer turns into made-up text.
+>
 > **Security fix — update if you use DeepSeek mode:** in v0.3.0–v0.4.0, text from a confidential note that you selected on screen could be sent to DeepSeek while remote mode was on. Local mode was not affected. Details in [SECURITY.md](SECURITY.md).
 >
 > **Lighter meetings:** the local model now loads on first AI use instead of at capture start, and unloads after 10 idle minutes. Transcription alone no longer holds the ~8 GB model in memory. An optional **Light mode** switch uses a smaller model.
@@ -135,7 +137,7 @@ Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Au
 | **16 GB** | Default `gemma4:12b-it-qat` (or **Light mode** under heavy browser load) | Full local copilot + Radar + Topic Cards + SVG diagrams | The model loads on first AI use and unloads after 10 idle minutes; one request at a time |
 | **24 GB+** | Default `gemma4:12b-it-qat` (two parallel requests while Radar is on) | Full local copilot + Radar running in parallel (~1.6–2.4 s first-chunk latency) | Full headroom for calls, IDE, Whisper Turbo, and Gemma 4 together |
 
-Deixa auto-detects **English (`en`)** and **Portuguese (`pt-BR`)** from macOS system language (`Locale.preferredLanguages`) and includes a live **`EN / PT`** switcher in the top bar (Whisper transcription stays on `auto`).
+Deixa auto-detects **English (`en`)** and **Portuguese (`pt-BR`)** from macOS system language (`Locale.preferredLanguages`) and includes a live **`EN / PT`** switcher in the top bar (Whisper follows it: Portuguese is fixed with the Portuguese UI, `auto` with the English one).
 
 ### Option C — Build & Run from Source
 

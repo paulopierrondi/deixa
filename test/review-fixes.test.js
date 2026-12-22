@@ -60,7 +60,7 @@ test('radar: consumo ancorado em id sobrevive a retract de linha anterior', asyn
   assert.equal(insights.consumedCount(depoisDoRetract), 2, 'so "quatro" e nova');
 });
 
-const loud = ms => Int16Array.from({ length: (16_000 * ms) / 1000 }, (_, i) => (i % 2 ? 8000 : -8000));
+const loud = ms => Int16Array.from({ length: (16_000 * ms) / 1000 }, (_, i) => (i % 80 < 40 ? 8000 : -8000));
 const quiet = ms => new Int16Array((16_000 * ms) / 1000);
 
 function partialRuntime(t, transcribe) {

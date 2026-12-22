@@ -25,8 +25,8 @@ export function nativeEnvironment(home, resources = '') {
     MEETLY_TRANSCRIPT_STEP: '40',
     MEETLY_INSIGHTS: '0',
     MEETLY_AUTO_ANSWER: '0',
-    MEETLY_LANGUAGE: 'auto',
-    MEETLY_VAD_MAX_SEGMENT_MS: '6000',
+    // Portugues fixo deixa cada trecho ~2x mais rapido que auto, com o mesmo erro; termos em ingles seguem certos.
+    MEETLY_LANGUAGE: 'interface',
     // 0.2.10: o bundle leva o turbo em q8_0 (gerado no build a partir do fp16 conferido).
     // 40 clipes: 1,19 GB (era 1,94), mesma velocidade, 35/42 termos de dominio (era 36/42), controle 0%.
     MEETLY_WHISPER_MODEL: resources ? join(resources, 'models/ggml-large-v3-turbo-q8_0.bin') : join(home, '.cache/whisper/ggml-large-v3-turbo.bin'),
