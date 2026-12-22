@@ -43,8 +43,10 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
-## What Ships in v0.4.3
+## What Ships in v0.4.6
 
+> **Automatic capture (off by default):** turn on **Automático / Automatic** once and Deixa starts transcribing when a call begins and stops when it ends. A call means one app using the microphone and playing sound at the same time. A new meeting no longer erases the previous one: it moves to **Earlier meetings**, in memory only.
+>
 > **Better transcription:** speech is now cut at natural pauses instead of mid-word at 6 seconds, quiet voices are no longer dropped, and keyboard noise no longer turns into made-up text.
 >
 > **Security fix — update if you use DeepSeek mode:** in v0.3.0–v0.4.0, text from a confidential note that you selected on screen could be sent to DeepSeek while remote mode was on. Local mode was not affected. Details in [SECURITY.md](SECURITY.md).
@@ -117,7 +119,7 @@ Download directly from:
 - **[GitHub Releases](https://github.com/paulopierrondi/deixa/releases)**
 - **[pierrondi.dev/downloads/deixa](https://pierrondi.dev/downloads/deixa)**
 
-Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Audio Recording only when you press **Start capture** (**Iniciar captura**).
+Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Audio Recording when you first press **Start capture** (**Iniciar captura**) or turn on automatic capture.
 
 > **10-second offline demo (zero Ollama needed):** open Deixa and click **Try sample call (offline, no Ollama needed)** to explore Transcript, `⌘K` search, Radar, Topic Cards, cited answers, Clean Window SVG diagrams, and Markdown export immediately in RAM.
 
@@ -173,7 +175,8 @@ DEEPSEEK_API_KEY="your-key" ./scripts/set-keychain-deepseek.sh
 
 ## Privacy & Security Model
 
-- **Manual capture only:** audio capture and automatic AI toggles start **OFF** on every launch.
+- **Capture starts only by your choice:** automatic capture is **OFF** until you turn it on. If you do, Deixa remembers that choice on the next launch and records calls on its own, so tell the other participants. Automatic AI toggles start **OFF** on every launch.
+- **Muting yourself in the call app does not mute Deixa.** Press **Stop capture** to keep a side conversation out of the transcript.
 - **Local-only default (zero egress):** by default (`provider: ollama` on `127.0.0.1`), audio, Whisper transcription, Apple Vision OCR, BM25 knowledge retrieval, and LLM answers stay strictly on your Mac — **no meeting content leaves loopback**.
 - **Ephemeral RAM-only meeting state — and every explicit disk write:** audio, transcripts, pasted screenshots, and visuals stay in memory and vanish when you reset the session or close the app. The **only** paths that write meeting-derived text to disk are explicit user actions:
   1. **Manual exports:** `Copy/Download minutes` (downloads Markdown via browser/WKWebView) and `Save decisions to KB` (writes structured Markdown into your configured knowledge folder).

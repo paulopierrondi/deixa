@@ -19,6 +19,7 @@ process.on('SIGTERM', () => { void shutdown(); });
 server.on('error', () => { process.stderr.write('A Deixa não conseguiu abrir a porta local.\n'); void shutdown(); });
 server.listen(config.port, '127.0.0.1', () => {
   process.stdout.write(`Deixa em http://127.0.0.1:${server.address().port} — captura desligada, sessão efêmera.\n`);
+  void runtime.restorePilot();
 });
 const session = runtime.session;
 const status = () => runtime.status();

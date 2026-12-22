@@ -7,7 +7,7 @@ import {
 import { initDeixaFeatures } from './features-ui.js';
 import {
   EN_SNIPPETS, applyDomLocale, formatActionTagUi, formatAnswerDoneUi, formatAnswerPlaceholderUi,
-  formatAutopilotUi, formatCollapseUi, formatContextSectionUi, formatExportHintsUi, formatFooterUi,
+  formatArchiveUi, formatEraseConfirmUi, formatAutopilotUi, formatPilotConfirmUi, formatPilotNoticeUi, formatCollapseUi, formatContextSectionUi, formatExportHintsUi, formatFooterUi,
   formatInsightGroupsUi, formatInsightsSummaryUi, formatKbEmptyUi, formatOwnerUi, formatRadarMetaUi,
   formatRadarPlaceholdersUi, formatResumeUi, formatSaveBaseUi, formatStatusUi, formatToggleUi,
   formatTranscriptEmptyUi, formatWhoUi, normalizeUiLocale,
@@ -28,6 +28,10 @@ const elements = {
   kbReload: document.getElementById('kb-reload'),
   radarNote: document.getElementById('radar-note'),
   autopilot: document.getElementById('autopilot'),
+  archive: document.getElementById('archive'),
+  archiveSummary: document.getElementById('archive-summary'),
+  archiveNote: document.getElementById('archive-note'),
+  archiveList: document.getElementById('archive-list'),
   copyTranscript: document.getElementById('copy-transcript'),
   copyAnswer: document.getElementById('copy-answer'),
   copyMinutes: document.getElementById('copy-minutes'),
@@ -47,6 +51,7 @@ const elements = {
   reviewCopy: document.getElementById('review-copy'),
   reviewDownload: document.getElementById('review-download'),
   reviewNew: document.getElementById('review-new'),
+  reviewDiscard: document.getElementById('review-discard'),
   reviewSave: document.getElementById('review-save'),
   status: document.getElementById('status'),
   liveDot: document.getElementById('live-dot'),
@@ -80,6 +85,11 @@ let unread = 0;
 
 let capturing = false;
 let autopilotEnabled = false;
+let lastPilot = null;
+let lastArchiveKey = '';
+// Reuniões anteriores já exportadas: sessão -> número de trechos na hora em que foi salva.
+const savedMarks = new Map();
+let pendingArchive = null;
 let activeAnswerId = null;
 let answerBody = null;
 let answerRaw = '';
@@ -128,7 +138,7 @@ function post(path, payload) {
 
 /** Informa ao app nativo se fechar a janela perderia uma reunião (sem efeito no navegador). */
 function syncNative(state) {
-  const payload = nativeState(state, exported);
+  const payload = nativeState(state, exported, savedMarks);
   const key = JSON.stringify(payload);
   if (key === lastNativeState) return;
   lastNativeState = key;
@@ -138,7 +148,67 @@ function syncNative(state) {
 function markExported() {
   if (!lastState) return;
   exported = exportMark(lastState);
+  savedMarks.set(exported.sessionId, exported.segments);
   syncNative(lastState);
+}
+
+/** Avisa uma vez por mudança: começou, terminando, terminou. */
+function announcePilot(pilot, finishing) {
+  const before = lastPilot;
+  lastPilot = { owned: Boolean(pilot?.owned), finishing, ends: pilot?.ends ?? 0 };
+  if (!before || !pilot?.enabled) return;
+  const kind = pilotNotice(before, lastPilot);
+  if (kind) notify({ level: 'info', message: formatPilotNoticeUi(kind, pilot.app, uiLocale) });
+}
+
+function pilotNotice(before, after) {
+  if (after.ends > before.ends) return 'ended';
+  if (after.finishing && !before.finishing) return 'finishing';
+  return after.owned && !before.owned ? 'started' : '';
+}
+
+function markArchiveSaved({ id, segments }) {
+  savedMarks.set(id, segments);
+  if (lastState) syncNative(lastState);
+}
+
+/** O id é lido antes da pergunta: se outra reunião começar enquanto ela está aberta, só esta é apagada. */
+async function eraseMeeting(path, body) {
+  if (!window.confirm(formatEraseConfirmUi(uiLocale))) return;
+  try { await post(path, body); } catch (error) { notify({ level: 'error', message: errorMessage(error) }); }
+}
+
+function renderArchive(items) {
+  const key = JSON.stringify([uiLocale, items]);
+  if (key === lastArchiveKey) return;
+  lastArchiveKey = key;
+  const view = formatArchiveUi([...items].reverse(), uiLocale);
+  elements.archive.hidden = items.length === 0;
+  elements.archiveSummary.textContent = view.summary;
+  elements.archiveNote.textContent = view.note;
+  elements.archiveList.replaceChildren(...view.items.map((item) => {
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = item.label;
+    const link = document.createElement('a');
+    link.className = 'ghost';
+    link.href = `/api/ata/${encodeURIComponent(item.id)}`;
+    link.download = '';
+    link.textContent = item.action;
+    link.setAttribute('aria-label', `${item.action} ${item.label}`);
+    link.addEventListener('click', () => { if (bridge.available) pendingArchive = item; else markArchiveSaved(item); });
+    const erase = document.createElement('button');
+    erase.type = 'button';
+    erase.className = 'ghost';
+    erase.textContent = item.erase;
+    erase.setAttribute('aria-label', `${item.erase} ${item.label}`);
+    erase.addEventListener('click', () => eraseMeeting('/api/archive/delete', { id: item.id }));
+    const actions = document.createElement('span');
+    actions.className = 'archive-actions';
+    actions.append(link, erase);
+    row.append(label, actions);
+    return row;
+  }));
 }
 
 /** Botão principal e [Cancelar] seguem a fase do servidor (preparando, capturando, parado). */
@@ -252,6 +322,8 @@ function renderStatus(state) {
   const pilotMessage = state.autopilot?.message ?? '';
   if (pilotMessage && pilotMessage !== lastPilotMessage) notify({ level: 'error', message: pilotMessage });
   lastPilotMessage = pilotMessage;
+  announcePilot(state.autopilot, Boolean(state.finishing));
+  renderArchive(state.archive ?? []);
   syncTranscriptEmpty();
   renderControls(state);
   elements.liveDot.classList.toggle('live', capturing);
@@ -402,7 +474,7 @@ function addTranscript(entry) {
 }
 
 elements.autopilot.addEventListener('click', async () => {
-  if (!autopilotEnabled && !window.confirm('O piloto usa o microfone ativo como indício de chamada. Ele pode iniciar em outras atividades de áudio e captura o som do sistema. Ative somente quando for apropriado.')) return;
+  if (!autopilotEnabled && !window.confirm(formatPilotConfirmUi(uiLocale))) return;
   elements.autopilot.disabled = true;
   try { await post('/api/autopilot', { enabled: !autopilotEnabled }); }
   catch (error) { notify({ level: 'error', message: error.message }); }
@@ -467,8 +539,12 @@ for (const link of [elements.downloadMinutes, elements.reviewDownload, elements.
     if (!bridge.available && link !== elements.exportAnswers) markExported();
   });
 }
+// Qualquer outro download anula o "Salvar como" de uma reunião anterior que ficou sem resposta.
+document.addEventListener('click', (event) => { if (event.target.closest?.('a[download]')) pendingArchive = null; }, true);
 window.addEventListener('deixa:saved', (event) => {
-  markExported();
+  if (pendingArchive) markArchiveSaved(pendingArchive);
+  else markExported();
+  pendingArchive = null;
   notify({ level: 'info', message: `Salvo: ${event.detail?.name ?? 'arquivo'}` });
 });
 
@@ -1285,7 +1361,9 @@ source.onerror = () => {
     actions: closed ? [{ label: 'Recarregar', run: () => location.reload() }] : [] });
 };
 
-/** Iniciar por cima de uma reunião existente exige confirmação: a anterior é apagada. */
+elements.reviewDiscard.addEventListener('click', () => { if (!capturing) void eraseMeeting('/api/session/discard', { sessionId: lastState?.sessionId }); });
+
+/** Iniciar por cima de uma reunião existente limpa a tela: confirma antes. */
 function confirmStart() {
   return !needsStartConfirm(lastState) || window.confirm(NEW_MEETING_CONFIRM);
 }
@@ -1297,6 +1375,11 @@ elements.reviewNew.addEventListener('click', async () => {
 
 elements.toggle.addEventListener('click', async (event) => {
   if (ignoreToggle({ now: performance.now(), stoppedAt, detail: event.detail })) return;
+  if (lastState?.finishing && !lastState.nextCapturing) {
+    stoppedAt = performance.now();
+    try { await post('/api/stop', { now: true }); } catch (error) { notify({ level: 'error', message: errorMessage(error) }); }
+    return;
+  }
   if (!capturing && !confirmStart()) return;
   if (capturing) stoppedAt = performance.now();
   elements.toggle.disabled = true;

@@ -71,6 +71,9 @@ export const config = {
       ?? loadAsrVocabulary(process.env.MEETLY_ASR_VOCABULARY || join(root, 'knowledge', 'asr-vocabulary.txt')),
   },
 
+  // Escolha do automatico entre aberturas; vazio = nao guarda.
+  preferencesFile: (process.env.MEETLY_PREFERENCES || '').trim(),
+
   // Supressao de eco mic<-alto-falante (src/echo.js). 0 desliga.
   echo: {
     enabled: bool('MEETLY_ECHO_SUPPRESSION', true),

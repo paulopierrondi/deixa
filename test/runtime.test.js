@@ -12,7 +12,7 @@ function fixture(t, extra = {}) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'facts.md'), '# Fixture\nO limite fixture é 12 eventos por segundo.');
   const capture = new EventEmitter();
-  Object.assign(capture, { starts: 0, start() { this.starts++; }, stop() {} });
+  Object.assign(capture, { starts: 0, stops: 0, start() { this.starts++; }, stop() { this.stops++; } });
   const whisper = { async ensureRunning() { return { started: false }; }, async transcribe() { return 'fixture'; }, stop() {} };
   const runtime = createRuntime({ ...config, knowledge: { ...config.knowledge, paths: [dir] },
     copilot: { ...config.copilot, provider: 'ollama', model: 'llama3.1:8b' } }, { capture, whisper, ...extra });
@@ -29,10 +29,11 @@ test('parar durante preparação não permite captura atrasada e a próxima inic
   await f.runtime.stop();
   release({ started: true });
   await assert.rejects(start);
-  assert.equal(f.capture.starts, 0);
+  assert.equal(f.runtime.status().capturing, false);
+  assert.equal(f.capture.stops > 0, true, 'o helper aberto durante a preparacao foi encerrado');
   f.whisper.ensureRunning = async () => ({ started: false });
   await f.runtime.start();
-  assert.equal(f.capture.starts, 1);
+  assert.equal(f.capture.starts, 2);
   assert.equal(f.runtime.status().capturing, true);
 });
 

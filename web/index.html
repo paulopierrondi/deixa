@@ -15,7 +15,7 @@
         <p class="tagline">Transcreve sua call e te dá a resposta certa — tudo no seu Mac.</p>
       </div>
       <div class="controls">
-        <button id="autopilot" aria-pressed="false" title="Detecta uso do microfone em aplicativos de reunião. Também pode detectar outras atividades de áudio.">Piloto automático: desligado</button>
+        <button id="autopilot" aria-pressed="false" title="Começa a transcrever sozinha quando uma chamada inicia no Teams, WhatsApp, Zoom, navegador ou outro app, e para quando ela termina.">Automático: desligado</button>
         <button id="toggle" class="primary">Iniciar captura</button>
         <button id="cancel-prepare" type="button" hidden>Cancelar</button>
         <button id="agent-open" type="button" class="agent-open" aria-haspopup="dialog" title="Manda um pedido para o Claude Code, o Codex ou o Antigravity. Atalho: ⌘⇧A"><span class="agent-icon" aria-hidden="true">↗</span> Agente</button>
@@ -77,7 +77,7 @@
         <div id="review-banner" class="review-banner" role="status" hidden>
           <div class="review-text">
             <strong>Reunião encerrada</strong>
-            <span>A transcrição só existe nesta janela. Copie ou baixe a ata antes de começar outra.</span>
+            <span>A transcrição só existe na memória. Copie ou baixe a ata antes de fechar a Deixa.</span>
             <span>Salvar na base guarda decisões e compromissos — nunca a transcrição.</span>
           </div>
           <div class="review-actions">
@@ -86,8 +86,14 @@
             <button id="review-save" type="button">Salvar na base</button>
             <button id="review-agent" type="button" aria-haspopup="dialog">Mandar para agente</button>
             <button id="review-new" type="button">Nova reunião</button>
+            <button id="review-discard" type="button" class="ghost">Apagar</button>
           </div>
         </div>
+        <details id="archive" class="archive" hidden>
+          <summary id="archive-summary">Reuniões anteriores</summary>
+          <p id="archive-note" class="archive-note"></p>
+          <ul id="archive-list" class="archive-list"></ul>
+        </details>
         <p id="transcript-empty" class="transcript-empty">Inicie a captura para acompanhar a conversa.</p>
         <div id="demo-empty" class="demo-empty">
           <button id="demo-load" type="button" class="ghost" title="Carrega uma call sintética somente em RAM — sem microfone nem Ollama">Testar call de exemplo (offline, sem Ollama)</button>

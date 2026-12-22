@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AudioCapture } from './capture.js';
@@ -25,7 +26,9 @@ import { LiveContext } from './live-context.js';
 import { AgentService, loadAgentsConfig } from './agents.js';
 import { KnowledgeFeed } from './knowledge-feed.js';
 import { SpeechChunker } from './vad.js';
-import { AutoDriver, isMeetingInput } from './autopilot.js';
+import { AutoDriver, readActivity } from './autopilot.js';
+import { MeetingArchive } from './archive.js';
+import { Preferences } from './preferences.js';
 import { EgressPolicy, endpoint, isTrustedLocal } from './policy.js';
 import { PRESETS, createProvider } from './providers/index.js';
 import { DualEngineProvider } from './providers/failover.js';
@@ -37,6 +40,11 @@ import { defaultLocale, isEnglish, msg, normalizeLocale } from './i18n.js';
 import { buildDemoSession } from './demo-session.js';
 
 const execFileAsync = promisify(execFile);
+const PILOT_POLL_MS = 2000;
+const MAX_BACKLOG_SEGMENTS = 120; // ~30 min de fala no pior caso; so em memoria
+const ASR_RESTART_GAP_MS = 60000;
+const ASR_FEED = 2; // poucos em voo: se o Whisper cair, quase tudo ainda esta na fila
+const PROBE_FAILURES_TO_WARN = 5;
 
 /** Modo leve: menos memoria e menos precisao; so liga por escolha de quem usa. */
 export const LIGHT_MODEL = 'llama3.1:8b';
@@ -119,11 +127,20 @@ class MeetingRuntime extends EventEmitter {
     this.probe = adapters.probe ?? (async () => {
       const bin = process.env.MEETLY_CALL_PROBE_BIN || join(config.root, 'bin/meetly-call-probe');
       const { stdout } = await execFileAsync(bin, [], { timeout: 5000, maxBuffer: 32768 });
-      return isMeetingInput(JSON.parse(stdout));
+      return JSON.parse(stdout);
     });
-    this.pilot = new AutoDriver({ start: () => this.beginCapture(), stop: () => this.stopCapture(), capturing: () => this.session.capturing });
+    this.archive = new MeetingArchive();
+    this.preferences = adapters.preferences ?? new Preferences(config.preferencesFile);
+    this.pilot = new AutoDriver({ start: () => this.beginAutomatic(), stop: () => { if (!this.endNext()) void this.finishCapture(); },
+      capturing: () => (this.session.capturing && !this.finishTask) || Boolean(this.preparation && !this.preparation.ended) || this.nextLive(), now: adapters.now, limits: adapters.pilotLimits });
     this.pilotTimer = null;
     this.pilotMessage = '';
+    this.probeFailures = 0;
+    this.backlog = [];
+    this.finishTask = null;
+    this.next = null;
+    this.pilotEnds = 0;
+    this.finishTimeoutMs = adapters.finishTimeoutMs ?? 20000;
     this.probeGeneration = 0;
     this.features = this.defaultFeatures();
     this.liveContext = new LiveContext({ knowledge: this.knowledge, sessionId: () => this.session.id, emit: payload => this.send('context', payload),
@@ -205,7 +222,7 @@ class MeetingRuntime extends EventEmitter {
   }
 
   bindEvents() {
-    this.capture.on('pcm', ({ source, samples }) => { if (this.session.capturing) this.chunkers?.[source]?.push(samples); });
+    this.capture.on('pcm', ({ source, samples }) => { if (this.session.capturing || this.preparation || this.nextLive()) this.chunkers?.[source]?.push(samples); });
     this.capture.on('error', () => this.captureFailed(captureExitFailure(null)));
     this.capture.on('exit', (code, detail) => this.captureFailed(captureExitFailure(code, detail)));
     this.session.on('transcript', entry => {
@@ -213,9 +230,9 @@ class MeetingRuntime extends EventEmitter {
       if (this.features.liveContext && this.session.capturing) this.liveContext.onEntry(entry);
       if (entry.speaker === 'remote') this.scheduleAnswer(entry);
     });
-    this.session.on('status', () => this.sendStatus());
+    this.session.on('status', () => { this.pumpBacklog(); this.sendStatus(); });
     // O aviso forte ("A transcrição parou") vem do status; aqui só a primeira falha da sequência.
-    this.session.on('asr:error', () => { if (this.session.asrStreak === 1) this.log(msg(this.locale, 'asrErrorFirst')); });
+    this.session.on('asr:error', () => { if (this.session.asrStreak === 1) this.log(msg(this.locale, 'asrErrorFirst')); this.recoverAsr(); });
     this.session.on('reset', data => { this.liveContext?.forget(); this.send('reset', data); });
     this.session.on('retract', data => { this.liveContext?.retract(data.ids); this.send('retract', data); });
     this.insights.on('insight', data => {
@@ -236,10 +253,14 @@ class MeetingRuntime extends EventEmitter {
 
   /** Helper de captura caiu: permissão negada vira aviso persistente com atalho para os Ajustes. */
   captureFailed(failure) {
+    if (this.preparation) { this.preparation.failure = failure; return; }
     if (!this.session.capturing) return;
     this.send('alert', { id: 'capture', level: 'error', message: failure.message, code: failure.code,
       ...(failure.pane ? { pane: failure.pane } : {}) });
-    void this.stop();
+    this.endNext();
+    // A chamada pode continuar: com o automatico ligado, a captura volta sozinha.
+    this.pilot.pilot.failed(this.pilot.now());
+    void this.finishCapture();
   }
 
   /** Liga/desliga da reunião: começam no padrão da configuração (desligados) e voltam a ele ao parar. */
@@ -355,11 +376,14 @@ class MeetingRuntime extends EventEmitter {
     const cfg = this.config;
     return { sessionId: this.session.id, phase: this.session.phase, capturing: this.session.capturing,
       locale: this.locale, demo: this.demoMode,
-      autopilot: { enabled: this.pilot.pilot.enabled, message: this.pilotMessage },
+      autopilot: { enabled: this.pilot.enabled, message: this.pilotMessage,
+        app: this.pilot.call?.name ?? '', inCall: Boolean(this.pilot.call), owned: this.pilot.pilot.owned, ends: this.pilotEnds },
+      finishing: Boolean(this.finishTask), nextCapturing: this.nextLive(),
+      archive: this.archive.list(),
       asr: { vocabulary: { curated: this.asrVocabulary.curated, automatic: this.asrVocabulary.automatic, chars: this.asrVocabulary.chars } },
       liveContext: { enabled: this.features.liveContext, minScore: this.liveContext.limits.minScore },
       agents: this.agents.status(),
-      asrPending: this.session.asrPending, asrStalled: this.session.asrStalled, answering: this.session.currentAnswer !== null,
+      asrPending: this.session.asrPending + this.backlog.length, asrStalled: this.session.asrStalled, answering: this.session.currentAnswer !== null,
       knowledgeChunks: this.knowledge.chunks.length, knowledgeSync: this.feed?.status() ?? { enabled: false }, confidentialAllowed: this.knowledge.allowConfidential,
       confidentialSkipped: this.knowledge.skippedConfidential, insights: publicState(this.insights.state), briefings: this.insights.briefings,
       transcriptEntries: this.session.transcript.length, answerEntries: this.session.answers.length, stats: this.session.stats,
@@ -395,6 +419,7 @@ class MeetingRuntime extends EventEmitter {
       throw new HttpError(409, msg(this.locale, 'demoActiveCaptureError'), 'capture_active');
     }
     if (requestedLocale) this.locale = normalizeLocale(requestedLocale, this.locale);
+    this.archiveCurrent();
     this.stopCapture({ discard: true });
     this.session.begin();
     this.session.phase = 'review';
@@ -442,7 +467,12 @@ class MeetingRuntime extends EventEmitter {
    * Ata e export de respostas: Markdown montado em memoria e devolvido ao
    * navegador por pedido do usuario. O servidor nunca grava isto em disco.
    */
-  minutes(kind = 'ata') {
+  minutes(kind = 'ata', archiveId = '') {
+    if (archiveId) {
+      const saved = this.archive.get(archiveId);
+      if (!saved) throw new HttpError(404, 'Reunião não encontrada.');
+      return { markdown: saved.markdown, filename: saved.filename };
+    }
     const { transcript, answers } = this.session;
     const steering = [this.steering.current, ...this.steering.history].filter(Boolean);
     const markdown = kind === 'respostas'
@@ -492,6 +522,7 @@ class MeetingRuntime extends EventEmitter {
 
   /** Adiciona print ou arquivo em RAM ancorado na fala (ou global) com extracao OCR/PDF local. */
   async addAttachment(payload) {
+    if (this.next) throw new HttpError(409, 'A reunião anterior ainda está terminando. Anexe de novo em alguns segundos.');
     const anchor = payload.anchorSegmentId
       ? this.session.transcript.find(entry => entry.id === payload.anchorSegmentId)
       : this.session.transcript.at(-1);
@@ -706,11 +737,102 @@ class MeetingRuntime extends EventEmitter {
     return { engine: this.engine.status() };
   }
 
-  async start() { await this.setPilot(false); return this.beginCapture(); }
+  async start() {
+    const result = await this.beginCapture();
+    this.pilot.pilot.adopt(this.pilot.now());
+    return result;
+  }
 
-  beginCapture() {
+  /** Reuniao nova nunca apaga a anterior: a ata fica na memoria ate o app fechar. */
+  archiveCurrent() {
+    if (this.demoMode || !this.session.transcript.length) return;
+    this.archive.add({ id: this.session.id, segments: this.session.stats.segments, transcript: this.session.transcript, locale: this.locale, ...this.minutes('ata') });
+  }
+
+  beginCapture({ auto = false } = {}) {
+    if (this.finishTask) return this.queueNext(auto);
     if (this.session.capturing) return Promise.resolve({ started: false });
+    if (this.preparation?.ended) throw new HttpError(409, 'Ainda estou terminando as reuniões anteriores.');
     if (this.preparation) return this.preparation.promise;
+    return this.openSession();
+  }
+
+  /**
+   * Reuniao nova enquanto a anterior ainda termina de transcrever: o microfone abre ja e as falas
+   * esperam em fila propria. Parar, descartar, fechar ou desligar cancela esta espera na hora.
+   */
+  queueNext(auto) {
+    // Terceira reuniao com duas ainda na fila: o automatico tenta de novo em segundos.
+    if (this.next?.ended) throw new HttpError(409, 'Ainda estou terminando as reuniões anteriores.');
+    if (this.next) {
+      this.next.auto &&= auto;
+      return this.next.promise;
+    }
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const next = { auto, promise, resolve, reject, backlog: [], chunkers: null, ended: false };
+    next.chunkers = this.createChunkers(next.backlog);
+    this.next = next;
+    this.chunkers = next.chunkers;
+    try { this.capture.start(); } catch (error) {
+      const failure = startFailure(error);
+      this.cancelNext(new HttpError(503, failure.message, failure.code));
+    }
+    this.sendStatus();
+    return promise;
+  }
+
+  nextLive() { return Boolean(this.next && !this.next.ended); }
+
+  /** Inicio automatico: nao espera a reuniao anterior, para o detector continuar vendo quando esta acaba. */
+  beginAutomatic() {
+    const started = this.beginCapture({ auto: true });
+    if (!this.next) return started;
+    started.catch((error) => {
+      if (error.code === 'cancelled') return;
+      this.pilot.pilot.failed(this.pilot.now());
+      this.pilotMessage = this.startFailedMessage(error);
+      this.sendStatus();
+    });
+    return undefined;
+  }
+
+  /** A reuniao na espera acabou: fecha o microfone e guarda o que ela ja disse para transcrever na vez dela. */
+  endNext() {
+    const { next } = this;
+    if (!this.nextLive()) return false;
+    this.capture.stop();
+    for (const chunker of Object.values(next.chunkers)) chunker.flush();
+    this.chunkers = null;
+    if (!next.backlog.length) return this.cancelNext();
+    next.ended = true;
+    this.sendStatus();
+    return true;
+  }
+
+  cancelNext(error = new HttpError(409, startFailure({ code: 'cancelled' }).message, 'cancelled')) {
+    const { next } = this;
+    if (!next) return false;
+    this.next = null;
+    this.chunkers = null;
+    this.capture.stop();
+    next.reject(error);
+    this.sendStatus();
+    return true;
+  }
+
+  createChunkers(backlog) {
+    return Object.fromEntries(['remote', 'me'].map(speaker => [speaker,
+      new SpeechChunker(this.config.vad, segment => {
+        // Trecho fechou: parcial em voo perde a vez (o final tem prioridade no
+        // whisper-server serial) e o rascunho sai da tela mesmo sem final.
+        this.partialController?.abort();
+        this.send('partial', { sessionId: this.session.id, speaker, text: '' });
+        this.enqueueSegment(speaker, segment, backlog);
+      })]));
+  }
+
+  openSession({ backlog = [], chunkers = this.createChunkers(backlog), ended = false } = {}) {
+    this.archiveCurrent();
     this.session.begin();
     this.demoMode = false;
     this.manualBrief = false;
@@ -721,43 +843,69 @@ class MeetingRuntime extends EventEmitter {
     this.attachments.reset();
     this.visuals.reset();
     this.context.reset();
-    this.chunkers = Object.fromEntries(['remote', 'me'].map(speaker => [speaker,
-      new SpeechChunker(this.config.vad, segment => {
-        // Trecho fechou: parcial em voo perde a vez (o final tem prioridade no
-        // whisper-server serial) e o rascunho sai da tela mesmo sem final.
-        this.partialController?.abort();
-        this.send('partial', { sessionId: this.session.id, speaker, text: '' });
-        const accepted = this.session.enqueue(speaker, segment, (samples, options) => this.whisper.transcribe(samples, options));
-        if (!accepted) this.log('Fila de transcrição cheia; um segmento foi descartado.');
-      })]));
-    const task = { epoch: this.session.epoch };
+    this.backlog = backlog;
+    this.chunkers = chunkers;
+    const task = { epoch: this.session.epoch, failure: null, ended };
     this.preparation = task;
     task.promise = this.prepare(task.epoch).finally(() => { if (this.preparation === task) this.preparation = null; });
     return task.promise;
   }
 
+  /** Falas esperam aqui enquanto o Whisper carrega ou esta atrasado: nem o comeco nem o pico se perdem. */
+  enqueueSegment(speaker, segment, backlog) {
+    if (backlog.length >= MAX_BACKLOG_SEGMENTS) {
+      this.session.stats.droppedSegments += 1;
+      this.log('Fila de transcrição cheia; um segmento foi descartado.');
+      return;
+    }
+    backlog.push([speaker, segment]);
+    this.pumpBacklog();
+  }
+
+  pumpBacklog() {
+    while (this.session.capturing && !this.asrRestarting && this.backlog.length && this.session.asrPending < ASR_FEED) {
+      const [speaker, segment] = this.backlog.shift();
+      this.session.enqueue(speaker, segment, (samples, options) => this.whisper.transcribe(samples, options));
+    }
+  }
+
+  /** Transcricao parada no meio da reuniao: tenta religar sozinho, sem insistir a cada fala. */
+  recoverAsr() {
+    if (!this.session.asrStalled || !this.session.capturing || this.asrRestarting) return;
+    const now = this.pilot.now();
+    if (now - (this.asrRecoveredAt ?? -Infinity) < ASR_RESTART_GAP_MS) return;
+    this.asrRecoveredAt = now;
+    this.restartAsr().catch(() => { /* o aviso de transcricao parada continua na tela */ });
+  }
+
   async prepare(epoch) {
     const signal = this.session.controller.signal;
+    const task = this.preparation;
     this.sendStatus();
     try {
+      if (!task.ended) this.capture.start();
       const result = await abortable(this.whisper.ensureRunning({ signal }), signal);
       signal.throwIfAborted();
       if (epoch !== this.session.epoch) throw new Error('Sessão encerrada.');
+      if (task.failure) throw Object.assign(new Error(task.failure.message), { failure: task.failure });
       this.session.activate();
+      this.preparation = null;
+      this.pumpBacklog();
       // So arma: o modelo carrega no primeiro uso de IA. Quem so transcreve nao paga a memoria dele.
       this.memoryWarned = false;
       this.lane?.arm?.();
       this.syncLane();
-      this.capture.start();
       this.startPartials();
       if (this.features.insights) this.insights.start(() => this.session.transcript);
       this.sendStatus();
+      if (task.ended) void this.finishCapture();
       return result;
     } catch (error) {
       // Parar/cancelar durante a preparação não é falha: quem pediu já sabe.
       if (epoch !== this.session.epoch) throw new HttpError(409, startFailure({ code: 'cancelled' }).message, 'cancelled');
       this.stopCapture();
-      const failure = startFailure(error);
+      const failure = error.failure ?? startFailure(error);
+      if (error.failure) this.send('alert', { id: 'capture', level: 'error', message: failure.message, code: failure.code, ...(failure.pane ? { pane: failure.pane } : {}) });
       throw new HttpError(503, failure.message, failure.code);
     }
   }
@@ -780,13 +928,59 @@ class MeetingRuntime extends EventEmitter {
       throw new HttpError(503, failure.message, failure.code);
     } finally {
       this.asrRestarting = false;
+      this.pumpBacklog();
       this.sendStatus();
     }
     if (!restarted) throw new HttpError(409, 'A transcrição local não é gerenciada pela Deixa. Reinicie o serviço de transcrição por fora.');
     return { restarted: true };
   }
 
-  stopCapture({ discard = false } = {}) {
+  /**
+   * Fim da reuniao: fecha o microfone na hora, transcreve o que ja foi dito e so entao encerra.
+   * Durante a preparacao nao ha o que esperar; um segundo pedido usa a mesma espera.
+   */
+  finishCapture() {
+    if (this.finishTask) return this.finishTask;
+    if (!this.session.capturing) { this.stopCapture(); return Promise.resolve(); }
+    const { epoch } = this.session;
+    this.capture.stop();
+    this.stopPartials();
+    this.partialController?.abort();
+    for (const chunker of Object.values(this.chunkers ?? {})) chunker.flush();
+    this.chunkers = null;
+    this.features = { ...this.features, autoAnswer: false };
+    clearTimeout(this.session.pendingAuto);
+    if (!this.pendingSpeech()) { this.stopCapture(); return Promise.resolve(); }
+    this.finishTask = this.drain(epoch).then(() => { if (epoch === this.session.epoch) this.closeFinished(); })
+      .catch(() => { this.stopCapture(); this.log('Não consegui terminar a transcrição. O que já apareceu na tela foi mantido.'); });
+    this.sendStatus();
+    return this.finishTask;
+  }
+
+  /** Fecha a reuniao que terminou e entrega o microfone, ja aberto, para a seguinte. */
+  closeFinished() {
+    const { next } = this;
+    this.next = null;
+    this.stopCapture({ handover: Boolean(next) });
+    if (next) this.openSession(next).then(next.resolve, next.reject);
+  }
+
+  pendingSpeech() { return this.session.asrPending + this.backlog.length; }
+
+  /** Espera a fila esvaziar; desiste so se ela parar de andar (religar o Whisper conta como andar). */
+  async drain(epoch) {
+    let left = this.pendingSpeech();
+    let movedAt = Date.now();
+    while (epoch === this.session.epoch && this.pendingSpeech() > 0 && Date.now() - movedAt < this.finishTimeoutMs) {
+      await delay(50);
+      if (this.pendingSpeech() < left || this.asrRestarting) { left = this.pendingSpeech(); movedAt = Date.now(); }
+    }
+  }
+
+  stopCapture({ discard = false, handover = false } = {}) {
+    this.cancelNext();
+    this.finishTask = null;
+    this.backlog = [];
     this.stopPartials();
     this.session.stop({ discard });
     this.manualBrief = false;
@@ -799,9 +993,11 @@ class MeetingRuntime extends EventEmitter {
     this.features = this.defaultFeatures();
     this.liveContext.reset();
     this.chunkers = null; // Never flush a segment into the next meeting.
-    this.capture.stop();
-    this.whisper.stop(); // Only an owned whisper process is terminated.
-    this.lane?.stop(); // Fim da reuniao: o modelo dedicado sai da memoria.
+    if (!handover) {
+      this.capture.stop();
+      this.whisper.stop(); // Only an owned whisper process is terminated.
+      this.lane?.stop(); // Fim da reuniao: o modelo dedicado sai da memoria.
+    }
     if (discard) {
       this.demoMode = false;
       this.insights.reset();
@@ -861,37 +1057,93 @@ class MeetingRuntime extends EventEmitter {
     }
   }
 
-  async stop() { this.stopCapture(); await this.setPilot(false); }
-  async discard() { this.stopCapture({ discard: true }); await this.setPilot(false); }
-  async close() { this.feed?.close(); await this.discard(); }
+  // Parar na mao vale ate a chamada atual acabar; o automatico segue ligado para a proxima.
+  async stop({ now = false } = {}) {
+    // "Encerrar agora" fala da reuniao que esta terminando; a proxima, se houver, segue.
+    if (now && this.next) { this.closeFinished(); return; }
+    this.pilot.pilot.dismiss(this.pilot.now());
+    if (this.endNext()) return;
+    if (now) this.stopCapture();
+    else await this.finishCapture();
+  }
+
+  /** Apaga a reuniao da tela. Se ela ja nao for a atual, apaga so ela e nao encosta na captura em curso. */
+  async discard(sessionId = this.session.id) {
+    if (sessionId !== this.session.id) { this.deleteArchived(sessionId); return; }
+    this.pilot.pilot.dismiss(this.pilot.now());
+    this.stopCapture({ discard: true });
+  }
+
+  /** Apaga uma reuniao anterior da memoria. */
+  deleteArchived(id) {
+    this.archive.remove(id);
+    this.sendStatus();
+    return { archive: this.archive.list() };
+  }
+  async close() {
+    this.feed?.close();
+    // Fechando: nada de esperar a fila; o app nativo mata o servidor em 3 s e o Whisper ficaria orfao.
+    this.probeGeneration++;
+    clearInterval(this.pilotTimer);
+    this.pilot.pilot.disable();
+    this.stopCapture({ discard: true });
+    this.archive.clear();
+  }
+
+  /** Volta a escolha salva ao abrir o app. */
+  restorePilot() { return this.preferences.autopilot ? this.switchPilot(true) : undefined; }
 
   async setPilot(enabled) {
+    const saved = this.preferences.set('autopilot', enabled);
+    if (!saved) this.log('Não consegui guardar a escolha do automático; ela vale até fechar o app.');
+    await this.switchPilot(enabled);
+  }
+
+  async switchPilot(enabled) {
     clearInterval(this.pilotTimer);
     this.pilotTimer = null;
     this.probeGeneration++;
+    this.probeFailures = 0;
+    this.pilotMessage = '';
     if (enabled) {
       this.pilot.enable();
-      this.pilotTimer = setInterval(() => { void this.pollPilot(); }, 2000);
+      this.pilotTimer = setInterval(() => { void this.pollPilot(); }, PILOT_POLL_MS);
       this.pilotTimer.unref();
       void this.pollPilot();
-    } else await this.pilot.disable();
+    } else {
+      if (this.next?.auto) this.endNext();
+      await this.pilot.disable();
+    }
     this.sendStatus();
   }
 
   async pollPilot() {
-    if (this.probing || !this.pilot.pilot.enabled) return;
+    if (this.probing || !this.pilot.enabled) return;
     this.probing = true;
     const generation = this.probeGeneration;
+    const before = this.pilotKey();
     try {
-      let active = null;
-      try { active = await this.probe(); } catch { /* unknown is fail-closed */ }
-      if (generation !== this.probeGeneration || !this.pilot.pilot.enabled) return;
-      this.pilotMessage = active === null ? 'Detector indisponível; piloto será desligado se a falha persistir.' : '';
-      await this.pilot.tick(active, Date.now());
-      if (!this.pilot.pilot.enabled) clearInterval(this.pilotTimer);
-    } catch (error) { this.pilot.pilot.disable(); clearInterval(this.pilotTimer); this.pilotMessage = error instanceof HttpError ? `Piloto desligado: ${error.message}` : 'Piloto desligado.'; }
-    finally { this.probing = false; this.sendStatus(); }
+      let activity = null;
+      try { activity = readActivity(await this.probe()); } catch { /* leitura perdida: o piloto decide quanto tolera */ }
+      if (generation !== this.probeGeneration || !this.pilot.enabled) return;
+      this.probeFailures = activity === null ? this.probeFailures + 1 : 0;
+      this.pilotMessage = this.probeFailures >= PROBE_FAILURES_TO_WARN ? 'Não consigo ver se há reunião agora. Se começar uma, clique em Iniciar captura.' : '';
+      const outcome = await this.pilot.tick(activity);
+      if (outcome === 'started') this.pilotMessage = '';
+      if (outcome === 'stopped') this.pilotEnds += 1;
+    } catch (error) {
+      this.pilotMessage = this.startFailedMessage(error);
+    } finally {
+      this.probing = false;
+      if (this.pilotKey() !== before) this.sendStatus();
+    }
   }
+
+  startFailedMessage(error) {
+    return `Reunião detectada, mas a captura não iniciou: ${error instanceof HttpError ? error.message : 'erro inesperado.'} Vou tentar de novo.`;
+  }
+
+  pilotKey() { return JSON.stringify([this.pilot.enabled, this.pilotMessage, this.pilot.call?.id, this.pilot.pilot.owned, this.pilotEnds]); }
 
   scheduleAnswer(entry) {
     const cfg = this.config.copilot;

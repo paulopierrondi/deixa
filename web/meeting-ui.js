@@ -1,6 +1,6 @@
 // Regras puras da interface (sem DOM): testáveis em Node e usadas por app.js.
 
-export const NEW_MEETING_CONFIRM = 'Iniciar uma nova reunião apaga esta. Continuar?';
+export const NEW_MEETING_CONFIRM = 'Esta reunião vai para Reuniões anteriores e fica na memória até você fechar a Deixa. Iniciar outra?';
 /** Janela em que um clique logo após Parar é tratado como acidente. */
 export const STOP_GUARD_MS = 1000;
 
@@ -27,7 +27,7 @@ export function isReview(state) {
   return state?.phase === 'review' && (state.transcriptEntries ?? 0) > 0;
 }
 
-/** Iniciar por cima de uma transcrição existente apaga a reunião anterior. */
+/** Iniciar por cima de uma transcrição existente limpa a tela e move a reunião para as anteriores. */
 export function needsStartConfirm(state) {
   return !state?.capturing && (state?.transcriptEntries ?? 0) > 0;
 }
@@ -50,8 +50,15 @@ export function unsavedEntries(state, mark) {
 }
 
 /** O que o app nativo precisa saber para decidir se fechar a janela perde uma reunião. */
-export function nativeState(state, mark) {
-  return { capturing: Boolean(state?.capturing), entries: unsavedEntries(state, mark) };
+/** Reuniões anteriores ainda não salvas; `marks` guarda o que já foi exportado (sessão -> trechos). */
+export function unsavedArchive(state, marks = new Map()) {
+  return (state?.archive ?? []).filter((item) => marks.get(item.id) !== item.segments);
+}
+
+export function nativeState(state, mark, marks) {
+  const earlier = unsavedArchive(state, marks).reduce((sum, item) => sum + item.entries, 0);
+  return { capturing: Boolean(state?.capturing), entries: unsavedEntries(state, mark) + earlier,
+    automatic: Boolean(state?.autopilot?.enabled) };
 }
 
 // --- Saber o que está acontecendo (bloco 2) ---
@@ -84,6 +91,8 @@ export function pruneToasts(list, now) {
 /** Botão principal da captura, a partir da fase do servidor. */
 export function toggleView(state) {
   if (state?.phase === 'preparing') return { label: 'Preparando…', disabled: true, active: false, cancel: true };
+  if (state?.nextCapturing) return { label: 'Parar captura', disabled: false, active: true, cancel: false };
+  if (state?.finishing) return { label: 'Encerrar agora', disabled: false, active: false, cancel: false };
   if (state?.capturing) return { label: 'Parar captura', disabled: false, active: true, cancel: false };
   return { label: 'Iniciar captura', disabled: false, active: false, cancel: false };
 }
@@ -102,6 +111,8 @@ export function statusLine(state) {
   const stats = state?.stats ?? {};
   const parts = [];
   if (state?.phase === 'preparing') parts.push('preparando a transcrição local…');
+  else if (state?.nextCapturing) parts.push('capturando a próxima, transcrevendo o fim da anterior');
+  else if (state?.finishing) parts.push('microfone fechado, transcrevendo as últimas falas');
   else parts.push(state?.capturing ? 'capturando' : 'parado');
   if (state?.asrPending > 0) parts.push(`${state.asrPending} na fila`);
   if (state?.answering) parts.push('respondendo');

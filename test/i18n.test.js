@@ -116,7 +116,7 @@ test('web/i18n.js: formatadores EN puros e zero innerHTML', () => {
   assert.equal(normalizeUiLocale('en-US'), 'en');
   assert.equal(normalizeUiLocale('pt-BR'), 'pt-BR');
   assert.equal(formatToggleUi({ label: 'Iniciar captura' }, 'en').label, 'Start capture');
-  assert.equal(formatAutopilotUi(false, 'en'), 'Autopilot: off');
+  assert.equal(formatAutopilotUi(false, 'en'), 'Automatic: off');
   assert.match(formatStatusUi({ demo: true, stats: { segments: 8, answers: 1 } }, '', 'en'), /sample call \(RAM\) · 8 turns · 1 answer/);
   assert.match(formatFooterUi({ config: { provider: 'ollama', model: 'gemma4:12b-it-qat' }, knowledgeChunks: 0 }, '', 'en'), /Local model gemma4:12b-it-qat · no notes loaded · local transcription/);
   assert.equal(formatRadarMetaUi({ config: { insights: false } }, 'desligado', 'en'), 'off');

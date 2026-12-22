@@ -25,7 +25,10 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
     private struct MeetingState {
         var capturing = false
         var entries = 0
+        /// Captura automática ligada: fechar o app também desliga a detecção de chamadas.
+        var automatic = false
         var needsConfirmation: Bool { capturing || entries > 0 }
+        var needsWarning: Bool { needsConfirmation || automatic }
     }
     private var meeting = MeetingState()
     private var endConfirmed = false
@@ -365,7 +368,7 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender === visualWindow { return true }
-        guard meeting.needsConfirmation, !endConfirmed else { return true }
+        guard mustConfirmQuit, !endConfirmed else { return true }
         if !confirmingEnd {
             confirmEnd { [weak self] confirmed in
                 guard confirmed, let self else { return }
@@ -376,8 +379,20 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
         return false
     }
 
+    /// Desligar, reiniciar ou sair da conta: o macOS manda o motivo junto do pedido de encerrar.
+    private var systemIsQuitting: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return false }
+        let reason = AEKeyword(kAEQuitReason)
+        return event.attributeDescriptor(forKeyword: reason) != nil || event.paramDescriptor(forKeyword: reason) != nil
+    }
+
+    /// Reunião sem baixar sempre confirma. Só o automático ligado avisa, mas não segura o desligamento do Mac.
+    private var mustConfirmQuit: Bool {
+        meeting.needsWarning && (meeting.needsConfirmation || !systemIsQuitting)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard meeting.needsConfirmation, !endConfirmed, !terminating else { return .terminateNow }
+        guard mustConfirmQuit, !endConfirmed, !terminating else { return .terminateNow }
         guard !confirmingEnd else { return .terminateCancel }
         confirmEnd { [weak self] confirmed in
             if confirmed { self?.endConfirmed = true }
@@ -390,16 +405,32 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
         confirmingEnd = true
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = loc("Encerrar a reunião?", "End this meeting?")
-        alert.informativeText = loc("A transcrição será apagada.", "The transcript will be erased.")
+        let losesMeeting = meeting.needsConfirmation
+        // Só o automático: o aviso aberto não segura o desligamento do Mac.
+        alert.window.preventsApplicationTerminationWhenModal = losesMeeting
+        if losesMeeting {
+            alert.messageText = loc("Encerrar a reunião?", "End this meeting?")
+            alert.informativeText = loc("A transcrição será apagada.", "The transcript will be erased.")
+        } else {
+            alert.messageText = loc("Encerrar a Deixa?", "Quit Deixa?")
+            alert.informativeText = loc("O automático está ligado. Com a Deixa fechada, as próximas chamadas não serão transcritas. Para continuar, minimize a janela.",
+                                        "Automatic is on. While Deixa is closed, your next calls won't be transcribed. To keep it running, minimize the window.")
+        }
         let end = alert.addButton(withTitle: loc("Encerrar", "End"))
         let cancel = alert.addButton(withTitle: loc("Cancelar", "Cancel"))
         end.hasDestructiveAction = true
         end.keyEquivalent = ""
         cancel.keyEquivalent = "\r"
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            self?.confirmingEnd = false
-            completion(response == .alertFirstButtonReturn)
+            guard let self else { return }
+            self.confirmingEnd = false
+            let confirmed = response == .alertFirstButtonReturn
+            // Uma chamada começou com o aviso aberto: pergunta de novo, agora citando a transcrição.
+            if confirmed, !losesMeeting, self.meeting.needsConfirmation {
+                DispatchQueue.main.async { self.confirmEnd(completion: completion) }
+                return
+            }
+            completion(confirmed)
         }
         NSApp.activate(ignoringOtherApps: true)
         if window.isMiniaturized { window.deminiaturize(nil) }
@@ -444,7 +475,8 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
             }
         case "state":
             let entries = (body["entries"] as? NSNumber)?.intValue ?? 0
-            meeting = MeetingState(capturing: body["capturing"] as? Bool ?? false, entries: min(max(entries, 0), 1_000_000))
+            meeting = MeetingState(capturing: body["capturing"] as? Bool ?? false, entries: min(max(entries, 0), 1_000_000),
+                                   automatic: body["automatic"] as? Bool ?? false)
         default: break
         }
     }

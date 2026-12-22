@@ -31,7 +31,7 @@ test('confirmação genérica não rotula tudo como Piloto automático', () => {
   assert.match(swift, /addButton\(withTitle: "Confirmar"\)/);
   assert.doesNotMatch(swift, /"Piloto automático"/);
   assert.doesNotMatch(swift, /withTitle: "Ativar"/);
-  assert.match(app, /O piloto usa o microfone ativo/);
+  assert.match(app, /formatPilotConfirmUi\(uiLocale\)/);
 });
 
 test('fechar janela e ⌘Q passam pela mesma confirmação quando há reunião', () => {
@@ -44,6 +44,17 @@ test('fechar janela e ⌘Q passam pela mesma confirmação quando há reunião',
   assert.match(swift, /needsConfirmation: Bool \{ capturing \|\| entries > 0 \}/);
   // Pedido do sistema (SIGTERM) nunca fica preso na confirmação.
   assert.match(swift, /endConfirmed = true; NSApp\.terminate/);
+});
+
+test('fechar com o automático ligado avisa, e desligar o Mac não fica preso nesse aviso', () => {
+  assert.match(swift, /needsWarning: Bool \{ needsConfirmation \|\| automatic \}/);
+  assert.equal([...swift.matchAll(/guard mustConfirmQuit/g)].length, 2, 'janela e ⌘Q/Dock');
+  assert.match(swift, /automatic: body\["automatic"\] as\? Bool \?\? false/);
+  assert.match(swift, /"Encerrar a Deixa\?"/);
+  assert.match(swift, /kAEQuitReason/);
+  assert.match(swift, /preventsApplicationTerminationWhenModal = losesMeeting/);
+  assert.match(swift, /if confirmed, !losesMeeting, self\.meeting\.needsConfirmation/);
+  assert.match(swift, /meeting\.needsConfirmation \|\| !systemIsQuitting/);
 });
 
 test('downloads viram "Salvar como" com nome do servidor e pasta Downloads', () => {

@@ -29,7 +29,7 @@ test('iniciar por cima de falas existentes exige confirmação; reunião vazia o
   assert.equal(needsStartConfirm(state({ transcriptEntries: 0 })), false);
   assert.equal(needsStartConfirm(state({ capturing: true, phase: 'capturing' })), false);
   assert.equal(needsStartConfirm(null), false);
-  assert.equal(NEW_MEETING_CONFIRM, 'Iniciar uma nova reunião apaga esta. Continuar?');
+  assert.equal(NEW_MEETING_CONFIRM, 'Esta reunião vai para Reuniões anteriores e fica na memória até você fechar a Deixa. Iniciar outra?');
 });
 
 test('clique duplo ou logo após Parar é ignorado; depois da janela e em clique simples passa', () => {
@@ -41,10 +41,11 @@ test('clique duplo ou logo após Parar é ignorado; depois da janela e em clique
 
 test('app nativo só é avisado de falas ainda não exportadas', () => {
   const live = state({ phase: 'capturing', capturing: true });
-  assert.deepEqual(nativeState(live, null), { capturing: true, entries: 3 });
-  assert.deepEqual(nativeState(state({ transcriptEntries: 0 }), null), { capturing: false, entries: 0 });
+  assert.deepEqual(nativeState(live, null), { capturing: true, entries: 3, automatic: false });
+  assert.deepEqual(nativeState(state({ transcriptEntries: 0 }), null), { capturing: false, entries: 0, automatic: false });
   const mark = exportMark(state());
-  assert.deepEqual(nativeState(state(), mark), { capturing: false, entries: 0 });
+  assert.deepEqual(nativeState(state(), mark), { capturing: false, entries: 0, automatic: false });
+  assert.equal(nativeState(state({ autopilot: { enabled: true } }), mark).automatic, true);
   // Fala nova depois de exportar volta a contar; outra sessão também.
   assert.equal(unsavedEntries(state({ stats: { segments: 4 }, transcriptEntries: 4 }), mark), 4);
   assert.equal(unsavedEntries(state({ sessionId: 's2' }), mark), 3);

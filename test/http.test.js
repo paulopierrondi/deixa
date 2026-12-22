@@ -8,7 +8,7 @@ async function fixture(t) {
   Object.assign(runtime, { starts: 0, status: () => ({ capturing: false }), transcript: () => ({ transcript: [], answers: [] }),
     async start() { this.starts++; }, async stop() {}, async close() {}, async discard() {},
     async ask() { return { ok: true }; }, async brief() {}, async setPilot() {}, reloadKnowledge() { return 0; },
-    minutes: (kind) => ({ markdown: `# ${kind}\n`, filename: `${kind}-x.md` }),
+    minutes: (kind, id = '') => ({ markdown: `# ${kind}${id && ` ${id}`}\n`, filename: `${kind}-x.md` }),
     consent() {}, getInsights: () => ({ state: {}, briefings: [] }) });
   const { server } = createApp({ runtime, instanceId: 'fixture-instance', root: new URL('..', import.meta.url).pathname });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -29,6 +29,16 @@ test('API e SSE exigem credencial de instância; origem externa não inicia capt
   assert.equal(f.runtime.starts, 0);
   assert.equal((await fetch(`${f.origin}/api/start`, { method: 'POST', headers: f.headers, body: '{}' })).status, 200);
   assert.equal(f.runtime.starts, 1);
+});
+
+test('ata de reunião anterior sai por caminho próprio e exige credencial', async (t) => {
+  const f = await fixture(t);
+  const path = `${f.origin}/api/ata/11111111-2222-3333-4444-555555555555`;
+  assert.equal((await fetch(path)).status, 401);
+  const response = await fetch(path, { headers: f.headers });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-disposition'), /attachment/);
+  assert.equal(await response.text(), '# ata 11111111-2222-3333-4444-555555555555\n');
 });
 
 test('JSON/tipos/campos/tamanho inválidos são contidos e servidor continua atendendo', async (t) => {

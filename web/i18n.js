@@ -21,6 +21,8 @@ export const EN_STATIC_BY_ID = {
   'review-download': { text: 'Download minutes' },
   'review-agent': { text: 'Send to agent' },
   'review-new': { text: 'New meeting' },
+  'review-discard': { text: 'Delete' },
+  autopilot: { title: 'Starts transcribing on its own when a call begins in Teams, WhatsApp, Zoom, a browser or another app, and stops when it ends.' },
   'demo-load': { text: 'Try sample call (offline, no Ollama needed)', title: 'Loads a synthetic sample call strictly in RAM — no microphone or Ollama needed' },
   'locale-toggle': { text: 'PT', title: 'Switch language (English / Português)', 'aria-label': 'Switch language to Portuguese' },
   'copy-answer': { text: 'copy', title: 'Copies only the answer text, without badges or citations' },
@@ -81,7 +83,7 @@ export const EN_STATIC_BY_SELECTOR = [
   ['#toggle-steering + span', { text: 'Steer' }],
   ['#toggle-light + span', { text: 'Light mode' }],
   ['.review-text strong', { text: 'Meeting ended' }],
-  ['.review-text span:nth-of-type(1)', { text: 'The transcript exists only in this window. Copy or download minutes before starting another.' }],
+  ['.review-text span:nth-of-type(1)', { text: 'The transcript exists only in memory. Copy or download the minutes before you quit Deixa.' }],
   ['.review-text span:nth-of-type(2)', { text: 'Save to notes stores decisions and commitments — never the raw transcript.' }],
   ['section[aria-label="Resposta sugerida"] .panel-head h2, section[aria-label="Suggested answer"] .panel-head h2', { text: 'Answer' }],
   ['#ask-presets [data-preset="steer"]', { text: 'What to ask', title: 'Suggest the next sharp move or question' }],
@@ -179,13 +181,42 @@ export function applyDomLocale(doc, locale) {
 
 export function formatToggleUi(view, locale) {
   if (normalizeUiLocale(locale) !== 'en') return view;
-  const labels = { 'Preparando…': 'Preparing…', 'Parar captura': 'Stop capture', 'Iniciar captura': 'Start capture' };
+  const labels = { 'Preparando…': 'Preparing…', 'Encerrar agora': 'End now', 'Parar captura': 'Stop capture', 'Iniciar captura': 'Start capture' };
   return { ...view, label: labels[view.label] ?? view.label };
 }
 
 export function formatAutopilotUi(enabled, locale) {
-  if (normalizeUiLocale(locale) !== 'en') return `Piloto automático: ${enabled ? 'ligado' : 'desligado'}`;
-  return `Autopilot: ${enabled ? 'on' : 'off'}`;
+  if (normalizeUiLocale(locale) !== 'en') return `Automático: ${enabled ? 'ligado' : 'desligado'}`;
+  return `Automatic: ${enabled ? 'on' : 'off'}`;
+}
+
+/** Avisos do automático: dizem o que foi detectado e o que a Deixa está fazendo. */
+export function formatPilotNoticeUi(kind, app, locale) {
+  const en = normalizeUiLocale(locale) === 'en';
+  const where = app ? (en ? ` in ${app}` : ` no ${app}`) : '';
+  if (kind === 'started') return en ? `Meeting detected${where}. Transcribing.` : `Reunião detectada${where}. Transcrevendo.`;
+  if (kind === 'finishing') return en ? 'Microphone closed. Transcribing the last lines.' : 'Microfone fechado. Transcrevendo as últimas falas.';
+  return en ? 'Meeting ended. Capture stopped; the next one starts on its own.' : 'A reunião terminou e a captura parou. A próxima inicia sozinha.';
+}
+
+export function formatPilotConfirmUi(locale) {
+  return normalizeUiLocale(locale) === 'en'
+    ? 'Deixa will start transcribing on its own when a call begins in Teams, WhatsApp, Zoom, a browser or another app, and stop when it ends.\n\nThis stays on until you turn it off. Let the other people know.'
+    : 'A Deixa vai transcrever sozinha quando uma chamada começar no Teams, WhatsApp, Zoom, navegador ou outro app, e parar quando ela terminar.\n\nFica ligado até você desligar. Avise as outras pessoas.';
+}
+
+export function formatEraseConfirmUi(locale) {
+  return normalizeUiLocale(locale) === 'en' ? 'Delete this meeting for good? This cannot be undone.' : 'Apagar esta reunião de vez? Não dá para desfazer.';
+}
+
+export function formatArchiveUi(items, locale) {
+  const en = normalizeUiLocale(locale) === 'en';
+  const clock = (at) => new Date(at).toLocaleTimeString(en ? 'en-US' : 'pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return { summary: en ? `Earlier meetings (${items.length})` : `Reuniões anteriores (${items.length})`,
+    note: en ? 'Kept in memory until you quit Deixa.' : 'Ficam na memória até você fechar a Deixa.',
+    items: items.map((item) => ({ id: item.id, segments: item.segments,
+      label: `${clock(item.startedAt)}–${clock(item.endedAt)} · ${item.entries} ${en ? 'lines' : 'falas'}`,
+      action: en ? 'Download' : 'Baixar', erase: en ? 'Delete' : 'Apagar' })) };
 }
 
 export function formatStatusUi(state, ptLine, locale) {
@@ -194,6 +225,8 @@ export function formatStatusUi(state, ptLine, locale) {
   const parts = [];
   if (state?.demo) parts.push('sample call (RAM)');
   else if (state?.phase === 'preparing') parts.push('preparing local transcription…');
+  else if (state?.nextCapturing) parts.push('capturing the next one, finishing the previous');
+  else if (state?.finishing) parts.push('microphone closed, transcribing the last lines');
   else parts.push(state?.capturing ? 'capturing' : 'idle');
   if (state?.asrPending > 0) parts.push(`${state.asrPending} queued`);
   if (state?.answering) parts.push('answering');

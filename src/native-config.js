@@ -39,6 +39,7 @@ export function nativeEnvironment(home, resources = '') {
       MEETLY_AGENTS_ROOT: join(home, 'Library/Application Support/Meetly/agentes'),
       MEETLY_KNOWLEDGE_SOURCES: join(home, 'Library/Application Support/Meetly/knowledge-sources.json'),
       MEETLY_SENSITIVE_GUARD: join(home, 'Library/Application Support/Meetly/sensitive-guard.txt'),
+      MEETLY_PREFERENCES: join(home, 'Library/Application Support/Meetly/preferences.json'),
       MEETLY_CALL_PROBE_BIN: join(resources, '../Helpers/meetly-call-probe'),
       MEETLY_EXTRACT_BIN: join(resources, '../Helpers/meetly-extract'),
       GGML_METAL_PATH_RESOURCES: join(resources, '../Frameworks'),

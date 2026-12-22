@@ -136,6 +136,8 @@ export function createApp({ runtime, root, instanceId = '' }) {
   }
 
   function serveDynamic(response, path) {
+    const earlier = /^\/api\/ata\/([a-z0-9-]{8,64})$/i.exec(path);
+    if (earlier) { download(response, runtime.minutes('ata', earlier[1])); return true; }
     const att = /^\/api\/attachments\/([a-z0-9-]{8,64})$/i.exec(path);
     if (att && runtime.getAttachment) {
       const item = runtime.getAttachment(att[1]);
@@ -178,9 +180,10 @@ export function createApp({ runtime, root, instanceId = '' }) {
     const payload = await body(request, maxBytes);
     const routes = {
       '/api/start': [{}, () => runtime.start()],
-      '/api/stop': [{}, () => runtime.stop()],
+      '/api/stop': [{ now: { type: 'boolean', optional: true } }, () => runtime.stop(payload)],
+      '/api/archive/delete': [{ id: { type: 'string', max: 64 } }, () => runtime.deleteArchived(payload.id)],
       '/api/asr/restart': [{}, () => runtime.restartAsr()],
-      '/api/session/discard': [{}, () => runtime.discard()],
+      '/api/session/discard': [{ sessionId: { type: 'string', max: 64, optional: true } }, () => runtime.discard(payload.sessionId)],
       '/api/locale': [{ locale: { type: 'string', max: 16 } }, () => runtime.setLocale(payload.locale)],
       '/api/demo-session': [{ locale: { type: 'string', max: 16, optional: true } }, () => runtime.loadDemoSession(payload.locale)],
       '/api/session/policy': [{ confirmed: { type: 'boolean', optional: true }, dataClass: { type: 'string', max: 20, optional: true }, sessionId: { type: 'string', max: 64, optional: true }, sessionEpoch: { type: 'number', optional: true }, engine: { type: 'string', max: 20, optional: true } }, () => runtime.consent(payload)],
