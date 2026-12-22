@@ -70,6 +70,8 @@ Reunião encerrada: ao parar, a transcrição fica só na janela e um aviso no p
 
 "Responder sozinho", "Radar" e "Contexto" ficam no cabeçalho como interruptores compactos (`role=switch`). Valem só para a reunião em andamento e ficam na memória. "Responder sozinho" e "Radar" começam desligados; "Contexto" começa ligado (é busca local na base, sem IA: "Busca na sua base enquanto a conversa acontece. Local, sem IA."). Todos voltam ao padrão quando a captura para. Ligar não dispensa a política de rede: IA remota continua exigindo autorização da sessão. Os textos vazios dizem o estado real ("Resposta automática desligada — pergunte abaixo ou aperte ⌘↵…"; "Radar desligado…"). ⌘↵ responde à última fala a partir do formulário de perguntas (ou fora de qualquer campo), ignora tecla segurada e não invade o campo "Assunto". "Preparar assunto" mostra "Preparando…", desabilita botão e chips durante o pedido e só limpa o campo quando o cartão sai; falha aparece junto ao formulário.
 
+"Modo leve" (0.4.1) usa o mesmo componente, começa desligado e é a exceção à regra da reunião: descreve o Mac, não a conversa, então vale até fechar o app. O preço fica visível no rodapé enquanto está ligado ("modo leve, menos preciso"). O app só sugere o modo, por toast, quando falta memória; nunca liga sozinho. Enquanto o modelo local carrega, o rodapé mostra "carregando" e a espera da resposta diz "carregando o modelo…" no lugar de "verificando na base…".
+
 ## Agente (Mandar para agente)
 
 - **Botão "Agente"** no cabeçalho, ao lado dos interruptores: ícone + texto (em até 600 px só o texto), `aria-haspopup="dialog"`, atalho ⌘⇧A. O banner de reunião encerrada tem também "Mandar para agente". Os dois são botões comuns (nunca o primário azul, que é da captura).

@@ -45,7 +45,7 @@ test('A6: Responder sozinho e Radar começam desligados e só valem para a reuni
   await runtime.start();
   assert.equal(runtime.insights.timer, null, 'radar desligado não analisa sozinho');
 
-  assert.deepEqual(runtime.setFeatures({ autoAnswer: true, insights: true, liveContext: false }).features, { autoAnswer: true, insights: true, liveContext: false, steering: false });
+  assert.deepEqual(runtime.setFeatures({ autoAnswer: true, insights: true, liveContext: false }).features, { autoAnswer: true, insights: true, liveContext: false, steering: false, lightMode: false });
   assert.deepEqual([runtime.status().config.autoAnswer, runtime.status().config.insights], [true, true]);
   assert.notEqual(runtime.insights.timer, null, 'ligar o radar durante a reunião o inicia');
   runtime.setFeatures({ insights: false });
@@ -99,7 +99,7 @@ test('A6: rota dos interruptores é autenticada e valida os campos', async (t) =
 
   const ok = await post('/api/session/features', { autoAnswer: true });
   assert.equal(ok.status, 200);
-  assert.deepEqual((await ok.json()).features, { autoAnswer: true, insights: false, liveContext: true, steering: false });
+  assert.deepEqual((await ok.json()).features, { autoAnswer: true, insights: false, liveContext: true, steering: false, lightMode: false });
   assert.equal(runtime.status().config.autoAnswer, true);
 
   for (const bad of [{ autoAnswer: 'sim' }, { insights: 1 }, { remote: true }, { autoAnswer: true, extra: false }]) {
@@ -158,8 +158,8 @@ test('A6: textos vazios dizem se a resposta automática e o radar estão ligados
   assert.match(radarPlaceholders(off).briefings, /Radar desligado/);
   assert.match(radarPlaceholders(on).briefings, /preparado aqui/);
   assert.match(radarPlaceholders(off).insights, /quando o Radar está ligado/);
-  assert.deepEqual(featureView(on), { autoAnswer: true, insights: true, liveContext: false, steering: false, mode: 'geral' });
-  assert.deepEqual(featureView(null), { autoAnswer: false, insights: false, liveContext: false, steering: false, mode: 'geral' });
+  assert.deepEqual(featureView(on), { autoAnswer: true, insights: true, liveContext: false, steering: false, lightMode: false, mode: 'geral' });
+  assert.deepEqual(featureView(null), { autoAnswer: false, insights: false, liveContext: false, steering: false, lightMode: false, mode: 'geral' });
 });
 
 test('B20: formulário de assunto mostra Preparando… e a mensagem de falha só fora do pedido', () => {

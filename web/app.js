@@ -60,6 +60,7 @@ const elements = {
   toggleAutoAnswer: document.getElementById('toggle-auto-answer'),
   toggleRadar: document.getElementById('toggle-radar'),
   toggleContext: document.getElementById('toggle-context'),
+  toggleLight: document.getElementById('toggle-light'),
   contextText: document.getElementById('context-text'),
   contextList: document.getElementById('context-list'),
   contextMore: document.getElementById('context-more'),
@@ -174,10 +175,12 @@ function renderFeatures(state) {
     elements.toggleAutoAnswer.checked = view.autoAnswer;
     elements.toggleRadar.checked = view.insights;
     elements.toggleContext.checked = view.liveContext;
+    elements.toggleLight.checked = view.lightMode;
   }
   elements.toggleAutoAnswer.disabled = featuresPending;
   elements.toggleRadar.disabled = featuresPending;
   elements.toggleContext.disabled = featuresPending;
+  elements.toggleLight.disabled = featuresPending;
 }
 
 /** Espaço de resposta vazio: diz a verdade sobre a resposta automática (ligada ou não). */
@@ -294,7 +297,7 @@ elements.reviewSave.addEventListener('click', async () => {
 });
 
 // "Vault atualizado há X min" envelhece sozinho entre um status e outro.
-setInterval(() => { if (lastState) elements.configLine.textContent = footerLine(lastState); }, 30000);
+setInterval(() => { if (lastState) elements.configLine.textContent = formatFooterUi(lastState, footerLine(lastState), uiLocale); }, 30000);
 
 const transcriptIds = new Set();
 // Texto parcial por canal: rascunho visual, fora de copiar/limite/ata.
@@ -627,8 +630,8 @@ function startAnswer({ id, question, trigger, action, preview, segmentId, segmen
   if (previousBox) elements.answer.append(previousBox);
   stopAnswerTimer();
   elements.answerMeta.title = '';
-  elements.answerMeta.textContent = answerWaitLabel(0);
-  answerTimer = setInterval(() => { elements.answerMeta.textContent = answerWaitLabel((performance.now() - startedAt) / 1000); }, 1000);
+  elements.answerMeta.textContent = answerWaitLabel(0, lastState?.config?.modelState);
+  answerTimer = setInterval(() => { elements.answerMeta.textContent = answerWaitLabel((performance.now() - startedAt) / 1000, lastState?.config?.modelState); }, 1000);
 }
 
 function appendDelta(delta) {
@@ -1071,13 +1074,13 @@ function renderBriefForm() {
 }
 
 /** true só quando o cartão foi preparado; senão o texto digitado fica e o motivo aparece junto ao formulário. */
-async function requestBriefing(topic) {
+async function requestBriefing(topic, selectedText = '') {
   if (briefPending) return false;
   briefPending = true;
   briefError = '';
   renderBriefForm();
   try {
-    await post('/api/brief', { topic });
+    await post('/api/brief', { topic, ...(selectedText ? { selectedText } : {}) });
     return true;
   } catch (error) {
     briefError = errorMessage(error);
@@ -1357,9 +1360,9 @@ elements.briefForm.addEventListener('submit', async (event) => {
   const topic = elements.briefInput.value.trim();
   if (!topic) return;
   // Só limpa o campo se o cartão foi preparado e o texto não mudou enquanto esperava.
-  if (await requestBriefing(topic) && elements.briefInput.value.trim() === topic) elements.briefInput.value = '';
+  if (await requestBriefing(topic, elements.briefInput.dataset.selectedText) && elements.briefInput.value.trim() === topic) elements.briefInput.value = '';
 });
-elements.briefInput.addEventListener('input', () => { if (briefError) { briefError = ''; renderBriefForm(); } });
+elements.briefInput.addEventListener('input', () => { delete elements.briefInput.dataset.selectedText; if (briefError) { briefError = ''; renderBriefForm(); } });
 
 async function changeFeature(input, key) {
   const value = input.checked;
@@ -1375,6 +1378,12 @@ async function changeFeature(input, key) {
 elements.toggleAutoAnswer.addEventListener('change', () => changeFeature(elements.toggleAutoAnswer, 'autoAnswer'));
 elements.toggleRadar.addEventListener('change', () => changeFeature(elements.toggleRadar, 'insights'));
 elements.toggleContext.addEventListener('change', () => changeFeature(elements.toggleContext, 'liveContext'));
+elements.toggleLight.addEventListener('change', () => changeFeature(elements.toggleLight, 'lightMode'));
+
+// Foco num campo de IA adianta a carga do modelo local; se falhar, o pedido carrega sozinho.
+for (const input of [elements.askInput, elements.briefInput]) {
+  input.addEventListener('focus', () => { if (capturing) post('/api/model/prewarm').catch(() => {}); });
+}
 
 // --- Mandar para agente: diálogo nativo (modal, foco preso, Esc fecha). Nada sai sem prévia, aceite e clique. ---
 const agentEls = {

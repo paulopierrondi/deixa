@@ -42,10 +42,11 @@ The default `gemma4:12b-it-qat` needs roughly 7.7 GB while loaded, which is tigh
 
 ```bash
 ollama pull llama3.1:8b
-MEETLY_MODEL=llama3.1:8b npm start
 ```
 
-`MEETLY_MODEL` applies when running from source. Expect faster, somewhat weaker answers than Gemma 4; if answers feel too weak on a 16 GB machine, go back to the default by unsetting `MEETLY_MODEL` and pulling `gemma4:12b-it-qat` as in step 1.
+Then turn on **Light mode** (**Modo leve**) in the top bar. It is off by default, never turns itself on, and stays on until you quit the app. Expect weaker answers than Gemma 4; turn the switch off to go back.
+
+Since 0.4.1 the model is loaded on demand: transcription alone does not load it. It loads when you focus the question field or turn on Radar, Auto-answer or Steer, and leaves memory after 10 minutes without use. The first answer after that waits a few seconds for the load.
 
 ## 4. Ollama is not running: what still works?
 

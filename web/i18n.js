@@ -79,6 +79,7 @@ export const EN_STATIC_BY_SELECTOR = [
   ['#toggle-radar + span', { text: 'Radar' }],
   ['#toggle-context + span', { text: 'Context' }],
   ['#toggle-steering + span', { text: 'Steer' }],
+  ['#toggle-light + span', { text: 'Light mode' }],
   ['.review-text strong', { text: 'Meeting ended' }],
   ['.review-text span:nth-of-type(1)', { text: 'The transcript exists only in this window. Copy or download minutes before starting another.' }],
   ['.review-text span:nth-of-type(2)', { text: 'Save to notes stores decisions and commitments — never the raw transcript.' }],
@@ -203,11 +204,16 @@ export function formatStatusUi(state, ptLine, locale) {
   return parts.join(' · ');
 }
 
+function localModelNoteUi(cfg) {
+  const notes = [cfg.lightMode ? 'light mode, less accurate' : '', cfg.modelState === 'loading' ? 'loading' : ''].filter(Boolean);
+  return notes.length ? ` (${notes.join(', ')})` : '';
+}
+
 export function formatFooterUi(state, ptLine, locale) {
   if (normalizeUiLocale(locale) !== 'en') return ptLine;
   const cfg = state?.config ?? {};
   const chunks = state?.knowledgeChunks ?? 0;
-  const model = cfg.provider === 'ollama' ? `Local model ${cfg.model}` : `Model ${cfg.provider}:${cfg.model}`;
+  const model = cfg.provider === 'ollama' ? `Local model ${cfg.model}${localModelNoteUi(cfg)}` : `Model ${cfg.provider}:${cfg.model}`;
   const base = chunks === 0 ? 'no notes loaded' : `${chunks} ${chunks === 1 ? 'note chunk' : 'note chunks'}`;
   const echoes = state?.stats?.echoSuppressed;
   return `${model} · ${base} · local transcription${echoes ? ` · ${echoes} speaker echo(es) filtered` : ''}`;

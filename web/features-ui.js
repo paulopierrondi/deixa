@@ -227,6 +227,10 @@ const ENGINE_DIALOG_COPY = {
     local: 'Modo atual: Local (Gemma 4 no seu Mac).',
     needSession: 'Inicie a captura primeiro para autorizar o DeepSeek nesta sessão.',
     keyOk: 'Chave DeepSeek disponível.',
+    blocklist: {
+      missing: 'Atenção: sua lista de termos proibidos (sensitive-guard.txt) não existe ou está vazia. Nenhum nome de cliente ou projeto será barrado.',
+      invalid: 'Sua lista de termos proibidos (sensitive-guard.txt) não pôde ser lida. O DeepSeek fica bloqueado até você corrigir o arquivo.',
+    },
     keyMissing: 'Chave DeepSeek ausente — configure em Deixa → Chave DeepSeek (Keychain).',
     cooldown: (s) => `Em pausa por falha recente (${s} s); usando Local.`,
     cache: (hits, tokens) => `Cache reaproveitado: ${hits} vezes (${tokens} tokens).`,
@@ -236,24 +240,33 @@ const ENGINE_DIALOG_COPY = {
     local: 'Current mode: Local (Gemma 4 on your Mac).',
     needSession: 'Start capture first to authorize DeepSeek for this session.',
     keyOk: 'DeepSeek API key available.',
+    blocklist: {
+      missing: 'Warning: your blocked-terms list (sensitive-guard.txt) is missing or empty. No client or project name will be held back.',
+      invalid: 'Your blocked-terms list (sensitive-guard.txt) could not be read. DeepSeek stays blocked until you fix the file.',
+    },
     keyMissing: 'DeepSeek key missing — set it in Deixa → DeepSeek API Key (Keychain).',
     cooldown: (s) => `Paused after recent error (${s}s); using Local.`,
     cache: (hits, tokens) => `Cache reused: ${hits} times (${tokens} tokens).`,
   },
 };
 
+/** O que impede ou limita a proteção do DeepSeek agora: chave, lista de termos e pausa por falha. */
+function engineSafetyLines(eng, copy) {
+  const cooldown = eng.remoteCooldownSec > 0 ? copy.cooldown(eng.remoteCooldownSec) : '';
+  return [eng.remoteConfigured ? copy.keyOk : copy.keyMissing, copy.blocklist[eng.blocklist?.status], cooldown];
+}
+
 function engineDialogLines(state) {
   const eng = state?.engine ?? {};
   const copy = ENGINE_DIALOG_COPY[normalizeUiLocale(state?.locale)] ?? ENGINE_DIALOG_COPY['pt-BR'];
   const remote = eng.active === 'deepseek';
   const sessionOpen = Boolean(state?.phase && state.phase !== 'idle');
-  const cache = eng.cache ?? {};
+  const { cacheHits = 0, cacheReadTokens } = eng.cache ?? {};
   return [
     remote ? copy.remote : copy.local,
     !sessionOpen && !remote ? copy.needSession : '',
-    eng.remoteConfigured ? copy.keyOk : copy.keyMissing,
-    eng.remoteCooldownSec > 0 ? copy.cooldown(eng.remoteCooldownSec) : '',
-    cache.cacheHits > 0 ? copy.cache(cache.cacheHits, cache.cacheReadTokens) : '',
+    ...engineSafetyLines(eng, copy),
+    cacheHits > 0 ? copy.cache(cacheHits, cacheReadTokens) : '',
   ].filter(Boolean);
 }
 
@@ -264,7 +277,7 @@ function renderEngineDialogView(refs, state) {
   refs.engineStatusText.textContent = engineDialogLines(state).join(' ');
   refs.engineBackLocal.hidden = !remote;
   refs.engineActivate.hidden = remote;
-  const canEnable = !remote && sessionOpen && Boolean(eng.remoteConfigured);
+  const canEnable = !remote && sessionOpen && Boolean(eng.remoteConfigured) && eng.blocklist?.status !== 'invalid';
   refs.engineConfirmCheck.disabled = !canEnable;
   refs.engineActivate.disabled = !canEnable || !refs.engineConfirmCheck.checked;
 }
@@ -382,7 +395,8 @@ function bindRadarEvents(ctx) {
     const text = elements.briefInput.value.trim();
     if (!text) { elements.briefInput.focus(); return; }
     try {
-      await post('/api/radar/item', { action: 'add', field: 'topics', text, kind: 'tecnico', focus: true });
+      const { selectedText } = elements.briefInput.dataset;
+      await post('/api/radar/item', { action: 'add', field: 'topics', text, kind: 'tecnico', focus: true, ...(selectedText ? { selectedText } : {}) });
       elements.briefInput.value = '';
       notify({ level: 'info', message: `Tema fixado no Radar: ${text}` });
     } catch (error) { notify({ level: 'error', message: errorMessage(error) }); }
@@ -604,6 +618,8 @@ export function initDeixaFeatures({ post, bridge, notify, copyAction, elements, 
       const topic = (opts.question || sel.selectedText || textOfSelectedIds(sel.selectedIds)).slice(0, 140).trim();
       if (!topic) { notify({ level: 'info', message: 'Selecione um trecho ou digite um assunto.' }); return; }
       elements.briefInput.value = topic;
+      // A origem vai junto: o servidor decide se um trecho selecionado pode sair do Mac.
+      elements.briefInput.dataset.selectedText = opts.question ? '' : (sel.selectedText ?? '').slice(0, 3000);
       elements.briefForm.requestSubmit();
       return;
     }

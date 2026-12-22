@@ -9,7 +9,8 @@ export function nativeEnvironment(home, resources = '') {
     // (llama: 53-62% e 48-50), chat 56/76 (llama 51-52). Custo: 7,7 GB e ciclo do Radar de ~13 s.
     MEETLY_MODEL: 'gemma4:12b-it-qat',
     MEETLY_LLM_LANE: '1',
-    // 2 pedidos ao mesmo tempo: pergunta durante ciclo do Radar sai em 3,7 s (1 por vez: 6,3 s), +1,1 GB.
+    // Vale so com o Radar ligado e Mac acima de 16 GB (0.4.1); so com chat, 1 vaga da a mesma latencia.
+    // 2 pedidos ao mesmo tempo: pergunta durante ciclo do Radar sai em 3,7 s (1 por vez: 6,3 s), +0 a 0,5 GB.
     MEETLY_LLM_LANE_PARALLEL: '2',
     // Transcricao antes da BASE e 4 trechos (eram 6), para o llama-server reaproveitar o comeco do prompt.
     // Matriz no gabarito (76 perguntas): 58-59 e 4-5 respostas erradas exibidas (6 trechos: 56-57 e 7-8);

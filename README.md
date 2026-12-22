@@ -43,7 +43,12 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
-## What Ships in v0.4.0
+## What Ships in v0.4.2
+
+> **Security fix — update if you use DeepSeek mode:** in v0.3.0–v0.4.0, text from a confidential note that you selected on screen could be sent to DeepSeek while remote mode was on. Local mode was not affected. Details in [SECURITY.md](SECURITY.md).
+>
+> **Lighter meetings:** the local model now loads on first AI use instead of at capture start, and unloads after 10 idle minutes. Transcription alone no longer holds the ~8 GB model in memory. An optional **Light mode** switch uses a smaller model.
+
 
 > **Highlights (`v0.4.0`):** full **English (`en`) & Portuguese (`pt-BR`)** UI, prompts, English grounding refusal detection (`NONE`/`No basis:`), exported minutes, and native macOS menus (auto-detected via `Locale.preferredLanguages` with live `EN / PT` toggle); **1-click Offline Sample Call** in RAM (try Transcript, `⌘K`, Radar, Topic Cards, cited answers, and pure-SVG diagrams in 10 seconds with **zero Ollama**); Apple Silicon **8/16/24 GB RAM guide** + [Ollama troubleshooting](docs/OLLAMA_TROUBLESHOOTING.md) (PR `#12`); `491` tests passing on Node 22 LTS & 26.
 
@@ -126,9 +131,9 @@ Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Au
 | Mac RAM | Recommended local setup | What works | Notes |
 | --- | --- | --- | --- |
 | **Any Apple Silicon (0 GB LLM / no Ollama)** | Install Deixa only (skip Ollama) | Live Whisper Large v3 Turbo transcription, Apple Vision OCR (`⌘V`), BM25 `⌘K` search over notes, 1-click offline sample call, Markdown export | Ideal for testing or pure local transcription + notes search |
-| **8 GB** | `ollama pull llama3.1:8b` (`MEETLY_MODEL=llama3.1:8b`) or zero-Ollama | Full local transcription + fast local Q&A + OCR + BM25 | Leaves headroom alongside video call apps; `gemma4:12b-it-qat` (~7.7 GB) is tight on 8 GB |
-| **16 GB** | Default `gemma4:12b-it-qat` (or `llama3.1:8b` under heavy browser load) | Full local copilot + Radar + Topic Cards + SVG diagrams | Dedicated Ollama lane on `127.0.0.1:11435` stops automatically when capture ends |
-| **24 GB+** | Default `gemma4:12b-it-qat` (parallel lane = 2) | Full local copilot + Radar running in parallel (~1.6–2.4 s first-chunk latency) | Full headroom for calls, IDE, Whisper Turbo, and Gemma 4 together |
+| **8 GB** | `ollama pull llama3.1:8b` + the **Light mode** switch, or zero-Ollama | Full local transcription + fast local Q&A + OCR + BM25 | Leaves headroom alongside video call apps; `gemma4:12b-it-qat` (~7.7 GB) is tight on 8 GB |
+| **16 GB** | Default `gemma4:12b-it-qat` (or **Light mode** under heavy browser load) | Full local copilot + Radar + Topic Cards + SVG diagrams | The model loads on first AI use and unloads after 10 idle minutes; one request at a time |
+| **24 GB+** | Default `gemma4:12b-it-qat` (two parallel requests while Radar is on) | Full local copilot + Radar running in parallel (~1.6–2.4 s first-chunk latency) | Full headroom for calls, IDE, Whisper Turbo, and Gemma 4 together |
 
 Deixa auto-detects **English (`en`)** and **Portuguese (`pt-BR`)** from macOS system language (`Locale.preferredLanguages`) and includes a live **`EN / PT`** switcher in the top bar (Whisper transcription stays on `auto`).
 

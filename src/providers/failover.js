@@ -49,13 +49,16 @@ export class DualEngineProvider {
     if (mode === 'deepseek') {
       if (!this.remote) throw new Error('Provedor DeepSeek indisponível.');
       if (!this.policy?.remotePublic) throw new Error('Confirme uma sessão pública antes de ativar o DeepSeek.');
+      this.guard.beginSession?.();
       this.active = 'deepseek';
       return;
     }
+    this.guard.endSession?.();
     this.active = 'local';
   }
 
   resetSession() {
+    this.guard.endSession?.();
     this.active = 'local';
     this.stats = emptyCacheStats();
   }
@@ -67,6 +70,7 @@ export class DualEngineProvider {
       localLabel: this.local.label,
       remoteLabel: this.remote?.label ?? null,
       remoteConfigured: Boolean(this.remote && this.remoteHasKey()),
+      blocklist: this.guard.blocklist?.() ?? null,
       remoteCooldownSec: Math.ceil(downMs / 1000),
       lastRemoteError: this.lastRemoteError,
       cache: { ...this.stats },

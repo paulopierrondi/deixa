@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
-import { LANE_PORT, LlmLane, laneEnvironment, pidRecord } from '../src/llm-lane.js';
+import { LANE_PORT, LlmLane, laneEnvironment, laneSlots, modelInstalled, pidRecord } from '../src/llm-lane.js';
 import { createProvider } from '../src/providers/index.js';
 import { isTrustedLocal } from '../src/policy.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -119,12 +119,12 @@ test('politica aceita so as duas portas locais do modelo', () => {
   assert.equal(isTrustedLocal('llm', 'http://127.0.0.1:11435/api/generate'), false);
 });
 
-test('runtime: pista sobe com a captura e cai quando a captura para', async (t) => {
+test('runtime: captura so arma a pista; o modelo nao carrega sem uso de IA e a pista cai ao parar', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'deixa-lane-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'facts.md'), '# Fixture\nO limite fixture é 12 eventos por segundo.');
-  const calls = { start: 0, stop: 0 };
-  const fakeLane = { baseUrl: null, async start() { calls.start++; return true; }, stop() { calls.stop++; } };
+  const calls = { arm: 0, prewarm: 0, stop: 0 };
+  const fakeLane = { baseUrl: null, arm() { calls.arm++; }, prewarm() { calls.prewarm++; }, stop() { calls.stop++; } };
   const capture = Object.assign(new EventEmitter(), { start() {}, stop() {} });
   const whisper = { async ensureRunning() { return { started: false }; }, async transcribe() { return ''; }, stop() {} };
   const runtime = createRuntime({ ...config, knowledge: { ...config.knowledge, paths: [dir] },
@@ -132,7 +132,7 @@ test('runtime: pista sobe com a captura e cai quando a captura para', async (t) 
   t.after(() => runtime.close());
   assert.equal(runtime.lane, fakeLane);
   await runtime.start();
-  assert.equal(calls.start, 1);
+  assert.deepEqual(calls, { arm: 1, prewarm: 0, stop: 0 });
   runtime.stopCapture();
   assert.ok(calls.stop >= 1);
   assert.equal(createRuntime({ ...config, knowledge: { ...config.knowledge, paths: [dir] }, llmLane: { ...config.llmLane, enabled: false } }, { capture, whisper }).lane, null, 'dev/testes sem pista');
@@ -246,4 +246,311 @@ test('0.2.9 revisao: pidfile so reclama pid que ainda e ollama serve', () => {
     assert.equal(record.reclaim(), false);
     assert.equal(pidRecord(null).reclaim(), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// 0.4.1: modelo sob demanda, vagas por uso e Modo leve.
+
+function demandLane({ status = 200, holdSpawn = null, ...options } = {}) {
+  const seen = { spawns: [], models: [] };
+  let alive = false;
+  let clock = 0;
+  const value = new LlmLane({ binary: '/x/ollama', parallel: 1 }, {
+    model: 'gemma', exists: () => true, wait: async () => {}, now: () => clock, probe: async () => alive,
+    spawnImpl: (_bin, _args, { env }) => {
+      const child = Object.assign(new EventEmitter(), { exitCode: null,
+        kill() { this.exitCode = 0; alive = false; setImmediate(() => this.emit('exit')); } });
+      seen.spawns.push({ child, parallel: env.OLLAMA_NUM_PARALLEL });
+      alive = true;
+      return child;
+    },
+    fetchImpl: async (_url, { body }) => {
+      seen.models.push(JSON.parse(body).model);
+      await holdSpawn;
+      return new Response('{}', { status });
+    },
+    ...options,
+  });
+  return { value, seen, advance: ms => { clock += ms; } };
+}
+const settle = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
+
+test('0.4.1: sem captura a reserva nao carrega nada; armada, carrega uma vez para pedidos juntos', async () => {
+  const { value, seen } = demandLane();
+  (await value.acquire())();
+  assert.equal(seen.spawns.length, 0);
+  value.arm();
+  assert.equal(seen.spawns.length, 0, 'armar nao carrega');
+  const releases = await Promise.all([value.acquire(), value.acquire()]);
+  assert.equal(seen.spawns.length, 1);
+  assert.equal(value.state, 'ready');
+  releases.forEach(release => release());
+  value.stop();
+  (await value.acquire())();
+  assert.equal(seen.spawns.length, 1, 'parada, nao recarrega');
+});
+
+test('0.4.1: pergunta feita durante a carga espera a pista em vez de ir ao Ollama compartilhado', async () => {
+  let open;
+  const { value } = demandLane({ holdSpawn: new Promise(resolve => { open = resolve; }) });
+  const urls = [];
+  const fetchImpl = async url => { urls.push(String(url)); return new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }], usage: {} }), { status: 200 }); };
+  const provider = createProvider({ provider: 'ollama', model: 'gemma', maxTokens: 10 }, { fetchImpl, lane: value });
+  value.arm();
+  value.prewarm();
+  const answer = provider.complete({ system: 's', user: 'u' }, { maxTokens: 5 });
+  const streamed = provider.stream({ system: 's', user: 'u' }, () => {}).catch(() => {}); // A resposta falsa nao e SSE; so o destino importa.
+  await settle();
+  assert.equal(value.state, 'loading');
+  assert.equal(urls.length, 0);
+  open();
+  await Promise.all([answer, streamed]);
+  assert.equal(urls.length, 2);
+  assert.ok(urls.every(url => /127\.0\.0\.1:11435/.test(url)));
+  value.stop();
+});
+
+test('0.4.1: pedido cancelado durante a carga libera a vaga e a carga continua', async () => {
+  let open;
+  const { value } = demandLane({ holdSpawn: new Promise(resolve => { open = resolve; }) });
+  value.arm();
+  const controller = new AbortController();
+  const waiting = value.acquire(controller.signal);
+  await settle();
+  controller.abort();
+  await assert.rejects(waiting);
+  assert.equal(value.active, 0);
+  open();
+  await settle();
+  assert.equal(value.state, 'ready');
+  value.stop();
+});
+
+test('0.4.1: sai da memoria apos 10 min sem uso, nunca com pedido em voo nem com recurso ligado', async () => {
+  const { value, seen, advance } = demandLane({ watchMs: 5 });
+  value.arm();
+  const release = await value.acquire();
+  advance(11 * 60_000);
+  await settle();
+  assert.equal(value.state, 'ready', 'pedido em voo segura');
+  release();
+  value.setPinned(true);
+  advance(11 * 60_000);
+  await settle();
+  assert.equal(value.state, 'ready', 'Radar ligado segura');
+  value.setPinned(false);
+  advance(9 * 60_000);
+  await settle();
+  assert.equal(value.state, 'ready', 'os 10 min contam de quando o recurso desligou');
+  advance(2 * 60_000);
+  await settle();
+  assert.equal(value.state, 'idle');
+  assert.equal(seen.spawns[0].child.exitCode, 0);
+  (await value.acquire())();
+  assert.equal(seen.spawns.length, 2, 'o proximo uso carrega de novo');
+  value.stop();
+});
+
+test('0.4.1: ligar o Radar sobe para 2 vagas so depois do pedido em voo; desligar nao recarrega', async () => {
+  const { value, seen } = demandLane();
+  value.arm();
+  const release = await value.acquire();
+  value.configure({ parallel: 2 });
+  await settle();
+  assert.equal(seen.spawns.length, 1, 'resposta em andamento nao e derrubada');
+  release();
+  await settle();
+  assert.deepEqual(seen.spawns.map(spawn => spawn.parallel), ['1', '2']);
+  value.configure({ parallel: 1 });
+  await settle();
+  assert.equal(seen.spawns.length, 2);
+  value.stop();
+});
+
+test('0.4.1: trocar de modelo recarrega a pista com o modelo novo', async () => {
+  const { value, seen } = demandLane();
+  value.arm();
+  (await value.acquire())();
+  value.configure({ model: 'llama' });
+  await settle();
+  assert.deepEqual(seen.models, ['gemma', 'llama']);
+  value.stop();
+});
+
+test('0.4.1: carga que falhou nao se repete a cada pedido por 1 min', async () => {
+  const { value, seen, advance } = demandLane({ status: 404 });
+  value.arm();
+  (await value.acquire())();
+  (await value.acquire())();
+  assert.equal(seen.spawns.length, 1);
+  assert.equal(value.baseUrl, null);
+  advance(61_000);
+  (await value.acquire())();
+  assert.equal(seen.spawns.length, 2);
+  value.stop();
+});
+
+test('0.4.1: duas vagas so com Radar e acima de 16 GB', () => {
+  const GiB = 1024 ** 3;
+  assert.equal(laneSlots({ radar: false, configured: 2, totalBytes: 48 * GiB }), 1);
+  assert.equal(laneSlots({ radar: true, configured: 2, totalBytes: 48 * GiB }), 2);
+  assert.equal(laneSlots({ radar: true, configured: 2, totalBytes: 16 * GiB }), 1);
+});
+
+test('0.4.1: modelo instalado e lido do manifesto do Ollama', () => {
+  const paths = [];
+  const exists = path => { paths.push(path); return true; };
+  assert.equal(modelInstalled('llama3.1:8b', { env: { HOME: '/h' }, exists }), true);
+  modelInstalled('x', { env: { OLLAMA_MODELS: '/m' }, exists });
+  assert.deepEqual(paths, ['/h/.ollama/models/manifests/registry.ollama.ai/library/llama3.1/8b', '/m/manifests/registry.ollama.ai/library/x/latest']);
+});
+
+function demandRuntime(t, adapters = {}, patch = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'deixa-demand-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'facts.md'), '# Fixture\nO limite fixture é 12 eventos por segundo.');
+  const calls = [];
+  const fakeLane = { baseUrl: null, state: 'idle', arm() { calls.push('arm'); }, prewarm() { calls.push('prewarm'); },
+    configure(value) { calls.push(value); }, setPinned(value) { calls.push(`pinned:${value}`); }, stop() { calls.push('stop'); } };
+  const capture = Object.assign(new EventEmitter(), { start() {}, stop() {} });
+  const whisper = { async ensureRunning() { return { started: false }; }, async transcribe() { return ''; }, stop() {} };
+  const runtime = createRuntime({ ...config, knowledge: { ...config.knowledge, paths: [dir] }, llmLane: { ...config.llmLane, parallel: 2 },
+    copilot: { ...config.copilot, provider: 'ollama', model: 'gemma4:12b-it-qat' }, insights: { ...config.insights, decisionCue: false }, ...patch },
+  { capture, whisper, lane: fakeLane, lightInstalled: () => true, memoryPressure: async () => 1, ...adapters });
+  t.after(() => runtime.close());
+  const logs = [];
+  runtime.on('event', (event, data) => { if (event === 'log') logs.push(data.message); });
+  return { runtime, calls, logs };
+}
+
+test('0.4.1 runtime: foco no campo adianta a carga so durante a captura; Radar segura o modelo', async (t) => {
+  const { runtime, calls } = demandRuntime(t);
+  runtime.prewarmModel();
+  assert.deepEqual(calls, [], 'fora da captura nao carrega');
+  await runtime.start();
+  assert.ok(!calls.includes('prewarm'), 'so transcrever nao carrega');
+  assert.ok(calls.includes('pinned:false'));
+  runtime.prewarmModel();
+  assert.equal(calls.filter(call => call === 'prewarm').length, 1);
+  calls.length = 0;
+  runtime.setFeatures({ insights: true });
+  assert.equal(calls[0].parallel, laneSlots({ radar: true, configured: 2 }));
+  assert.deepEqual(calls.slice(1), ['pinned:true', 'prewarm']);
+  calls.length = 0;
+  runtime.setFeatures({ insights: false });
+  assert.equal(calls[0].parallel, 1);
+  assert.deepEqual(calls.slice(1), ['pinned:false']);
+});
+
+test('0.4.1 runtime: Modo leve troca o modelo, avisa no estado e so desliga por escolha', async (t) => {
+  const { runtime, calls } = demandRuntime(t);
+  assert.equal(runtime.status().config.lightMode, false, 'desligado por padrao');
+  assert.equal(runtime.setFeatures({ lightMode: true }).features.lightMode, true);
+  assert.equal(runtime.status().config.model, 'llama3.1:8b');
+  assert.equal(runtime.insights.config.localDecisionCue, true);
+  assert.equal(runtime.insights.config.decisionCue, false, 'o DeepSeek segue sem o filtro');
+  await runtime.start();
+  assert.equal(calls.find(call => call.model)?.model, 'llama3.1:8b');
+  await runtime.stop();
+  assert.equal(runtime.status().config.lightMode, true, 'vale ate fechar o app');
+  runtime.setFeatures({ lightMode: false });
+  assert.equal(runtime.status().config.model, 'gemma4:12b-it-qat');
+  assert.equal(runtime.insights.config.localDecisionCue, undefined);
+});
+
+test('0.4.1 runtime: Modo leve sem o modelo baixado e recusado com o comando para baixar', (t) => {
+  const { runtime } = demandRuntime(t, { lightInstalled: () => false });
+  assert.throws(() => runtime.setFeatures({ lightMode: true }), /ollama pull llama3\.1:8b/);
+  assert.equal(runtime.status().config.lightMode, false);
+});
+
+test('0.4.1 runtime: pouca memoria sugere o Modo leve uma vez por reuniao e nunca liga sozinho', async (t) => {
+  const { runtime, logs } = demandRuntime(t, { memoryPressure: async () => 2 });
+  await runtime.start();
+  runtime.lane.onChange('ready');
+  await settle();
+  runtime.lane.onChange('ready');
+  await settle();
+  assert.equal(logs.filter(message => /Modo leve/.test(message)).length, 1);
+  await runtime.stop();
+  await runtime.start();
+  runtime.lane.onChange('ready');
+  await settle();
+  assert.equal(logs.filter(message => /Modo leve/.test(message)).length, 2, 'outra reuniao pode avisar de novo');
+  assert.equal(runtime.status().config.lightMode, false);
+});
+
+test('0.4.1 revisao: parar durante a carga e religar carrega de novo; religar ou trocar de modelo zera a espera da falha', async () => {
+  let open;
+  const held = demandLane({ holdSpawn: new Promise(resolve => { open = resolve; }) });
+  held.value.arm();
+  held.value.prewarm();
+  await settle();
+  held.value.stop();
+  held.value.arm();
+  open();
+  (await held.value.acquire())();
+  assert.equal(held.value.state, 'ready');
+  assert.equal(held.seen.spawns.length, 2);
+  assert.equal(held.seen.spawns[0].child.exitCode, 0, 'o primeiro servidor nao vaza');
+  held.value.stop();
+
+  const failing = demandLane({ status: 404 });
+  failing.value.arm();
+  (await failing.value.acquire())();
+  failing.value.stop();
+  failing.value.arm();
+  (await failing.value.acquire())();
+  assert.equal(failing.seen.spawns.length, 2, 'outra captura tenta de novo');
+  failing.value.configure({ model: 'llama' });
+  (await failing.value.acquire())();
+  assert.equal(failing.seen.spawns.length, 3, 'outro modelo tenta de novo');
+  failing.value.stop();
+});
+
+test('0.4.1 revisao: trocar de modelo com o servidor subindo nao recarrega a toa', async () => {
+  const { value, seen } = demandLane();
+  value.arm();
+  value.prewarm();
+  value.configure({ model: 'llama' });
+  await settle();
+  (await value.acquire())();
+  assert.deepEqual(seen.models, ['llama']);
+  assert.equal(seen.spawns.length, 1);
+  value.stop();
+});
+
+test('0.4.1 revisao: servidor herdado nao recarrega por numero de vagas', async () => {
+  const { value, seen } = demandLane({ probe: async () => true });
+  value.arm();
+  (await value.acquire())();
+  value.configure({ parallel: 2 });
+  await settle();
+  assert.deepEqual(seen.models, ['gemma']);
+  value.stop();
+});
+
+test('0.4.1 revisao: com IA remota ativa a pista nao carrega nem fica presa; voltar ao local religa', async (t) => {
+  const { runtime, calls } = demandRuntime(t);
+  await runtime.start();
+  let remote = true;
+  runtime.engine.isRemoteActive = () => remote;
+  calls.length = 0;
+  runtime.prewarmModel();
+  runtime.setFeatures({ insights: true });
+  assert.ok(!calls.includes('prewarm'));
+  assert.ok(calls.includes('pinned:false'));
+  assert.equal(calls.find(call => call.parallel).parallel, 1);
+  remote = false;
+  calls.length = 0;
+  runtime.consent({ engine: 'local' });
+  assert.deepEqual(calls.slice(1), ['pinned:true', 'prewarm']);
+});
+
+test('0.4.1 revisao: pergunta que ainda vai carregar o modelo ganha folga no prazo', async (t) => {
+  const { runtime } = demandRuntime(t);
+  assert.equal(runtime.answerBudgetMs(), 35_000);
+  await runtime.start();
+  assert.equal(runtime.answerBudgetMs(), 65_000);
+  runtime.lane.state = 'ready';
+  assert.equal(runtime.answerBudgetMs(), 35_000);
 });

@@ -9,23 +9,36 @@ const MAX_TERMS = 200;
 const fold = value => String(value ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const escapeRegex = value => value.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
 
+const MISSING_LIST = { status: 'missing', terms: [] };
+const INVALID_LIST = { status: 'invalid', terms: [] };
+
+/** Uma linha por termo; "#" comenta. Codificacao errada, byte nulo ou termos demais: lista invalida. */
+function parseBlocklist(bytes) {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  const terms = text.split(/\r\n?|\n/).map(line => line.trim()).filter(line => line.length >= 2 && !line.startsWith('#'));
+  if (text.includes('\0') || terms.length > MAX_TERMS) return INVALID_LIST;
+  return terms.length ? { status: 'ok', terms } : MISSING_LIST;
+}
+
 /**
- * Carrega lista local opcional de termos sensiveis (fora do Git) que nunca podem sair
- * para provedor remoto. Arquivo ausente ou invalido falha fechado como lista vazia.
+ * Lista local opcional de termos que nunca podem sair para provedor remoto (fora do Git).
+ * `missing`: sem arquivo ou sem termos, nada e barrado por nome e a tela avisa antes da autorizacao.
+ * `invalid`: o arquivo existe mas nao da para confiar nele (link, tamanho, codificacao, termos demais);
+ * a lista incompleta protegeria so em parte, entao o envio remoto fica bloqueado.
  */
-export function loadSensitiveTerms(filePath) {
-  if (!filePath) return [];
+export function readBlocklist(filePath) {
+  if (!filePath) return MISSING_LIST;
   try {
     const stat = lstatSync(filePath);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_GUARD_BYTES) return [];
-    const lines = readFileSync(filePath, 'utf8').split('\n');
-    return lines
-      .map(line => line.trim())
-      .filter(line => line.length >= 2 && !line.startsWith('#'))
-      .slice(0, MAX_TERMS);
-  } catch {
-    return [];
+    if (!stat.isFile() || stat.size > MAX_GUARD_BYTES) return INVALID_LIST;
+    return parseBlocklist(readFileSync(filePath));
+  } catch (error) {
+    return error?.code === 'ENOENT' ? MISSING_LIST : INVALID_LIST;
   }
+}
+
+export function loadSensitiveTerms(filePath) {
+  return readBlocklist(filePath).terms;
 }
 
 /** Verifica se o texto cita algum termo bloqueado (sem nunca devolver qual termo casou). */
@@ -121,24 +134,39 @@ export function hasConfidentialSource(snippets) {
 /**
  * Guarda deterministico de saida remota (DeepSeek e similares):
  * 1. Recusa se qualquer trecho confidencial da base estiver presente.
- * 2. Recusa se detectar termo da blocklist local (`sensitive-guard.txt`).
+ * 2. Recusa se a blocklist local (`sensitive-guard.txt`) for invalida ou se detectar termo dela.
  * 3. Redige linhas com padrao de senha/chave/token falado ou colado.
  */
 export class EgressGuard {
   constructor({ sensitiveFile = '', terms = null } = {}) {
     this.sensitiveFile = sensitiveFile;
     this.explicitTerms = Array.isArray(terms) ? terms : null;
+    this.hadTerms = false;
   }
 
-  terms() {
-    return this.explicitTerms ?? loadSensitiveTerms(this.sensitiveFile);
+  /** Autorizacao dada com lista: se ela sumir no meio da sessao, o remoto fica bloqueado. */
+  beginSession() { this.hadTerms = this.hadTerms || this.blocklist().status === 'ok'; }
+
+  endSession() { this.hadTerms = false; }
+
+  #read() {
+    if (this.explicitTerms) return { status: 'ok', terms: this.explicitTerms };
+    const list = readBlocklist(this.sensitiveFile);
+    return this.hadTerms && list.status === 'missing' ? { status: 'invalid', terms: [] } : list;
+  }
+
+  /** Situacao da lista para a tela; nunca devolve os termos. */
+  blocklist() {
+    const { status, terms } = this.#read();
+    return { status, count: terms.length };
   }
 
   prepare(prompt, { snippets = [] } = {}) {
     if (hasConfidentialSource(snippets)) {
       return { allowed: false, reason: 'confidential_source', prompt, redacted: 0 };
     }
-    const activeTerms = this.terms();
+    const { status, terms: activeTerms } = this.#read();
+    if (status === 'invalid') return { allowed: false, reason: 'guard_invalid', prompt, redacted: 0 };
     const userText = String(prompt?.user ?? '');
     if (findSensitiveMatch(userText, activeTerms)) {
       return { allowed: false, reason: 'sensitive_term', prompt, redacted: 0 };

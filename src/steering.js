@@ -223,7 +223,7 @@ export class SteeringEngine extends EventEmitter {
     this.emit('steer', { current: entry, history: [...this.history], usage });
   }
 
-  async run({ state, context, window = [], selection = null, attachments = [], force = false }) {
+  async run({ state, context, window = [], selection = null, attachments = [], force = false, engine }) {
     const sig = steerSignature(state, context, window.length);
     if (this.shouldSkip(sig, { window, selection, context, force })) return null;
 
@@ -241,7 +241,7 @@ export class SteeringEngine extends EventEmitter {
         user: buildSteerPrompt({ state, context, snippets, window, selection, attachments, locale }),
       };
       const result = await abortable(
-        this.provider.complete(prompt, { json: true, maxTokens: this.config.maxTokens ?? 550, signal: controller.signal }, { snippets }),
+        this.provider.complete(prompt, { json: true, maxTokens: this.config.maxTokens ?? 550, signal: controller.signal }, { snippets, engine }),
         controller.signal,
       );
       if (controller.signal.aborted || epoch !== this.epoch) return null;

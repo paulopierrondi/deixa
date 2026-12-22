@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AudioCapture } from './capture.js';
 import { WhisperClient } from './asr.js';
-import { LlmLane } from './llm-lane.js';
+import { LlmLane, laneSlots, modelInstalled } from './llm-lane.js';
 import { buildAsrPrompt, deriveVocabulary } from './asr-vocabulary.js';
 import { Copilot, looksLikeQuestion } from './copilot.js';
 import { classifyUtterance } from './classifier.js';
@@ -19,6 +19,7 @@ import { SessionContext } from './session-context.js';
 import { AttachmentStore } from './attachments.js';
 import { VisualEngine } from './visuals.js';
 import { EgressGuard } from './egress-guard.js';
+import { ConfidentialText, isSharedText } from './egress-origin.js';
 import { KnowledgeBase, eligibleKnowledgePaths } from './kb.js';
 import { LiveContext } from './live-context.js';
 import { AgentService, loadAgentsConfig } from './agents.js';
@@ -36,6 +37,17 @@ import { defaultLocale, msg, normalizeLocale } from './i18n.js';
 import { buildDemoSession } from './demo-session.js';
 
 const execFileAsync = promisify(execFile);
+
+/** Modo leve: menos memoria e menos precisao; so liga por escolha de quem usa. */
+export const LIGHT_MODEL = 'llama3.1:8b';
+const ANSWER_BUDGET_MS = 35_000;
+const LOAD_BUDGET_MS = 30_000; // Folga para o modelo carregar com o Mac disputado; normal: 3-7 s.
+const PRESSURE_WARN = 2; // kern.memorystatus_vm_pressure_level: 1 normal, 2 alerta, 4 critico.
+
+async function memoryPressure() {
+  const { stdout } = await execFileAsync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2000 });
+  return Number(stdout.trim());
+}
 
 /** timeout (30 s) != cancelado (trocada por outra pergunta ou parada) != erro inesperado. */
 export function answerFailureReason(error, signal) {
@@ -71,8 +83,14 @@ class MeetingRuntime extends EventEmitter {
     this.knowledge.load();
     this.publicKnowledge = new KnowledgeBase(eligibleKnowledgePaths(config.knowledge, false), config.knowledge.maxChunkChars, false);
     this.publicKnowledge.load();
+    this.confidentialText = new ConfidentialText(() => this.knowledge.chunks);
     this.feed = this.createFeed(config, adapters);
     this.lane = createLane(config, adapters, trusted);
+    if (this.lane) this.lane.onChange = state => this.laneChanged(state);
+    this.lightMode = false;
+    this.lightInstalled = adapters.lightInstalled ?? (() => modelInstalled(LIGHT_MODEL));
+    this.memoryPressure = adapters.memoryPressure ?? memoryPressure;
+    this.memoryWarned = false;
     this.context = new SessionContext();
     this.attachments = new AttachmentStore({ extractBinary: config.extract?.binary, extractor: adapters.extractor });
     this.initEngines(config, adapters);
@@ -87,7 +105,8 @@ class MeetingRuntime extends EventEmitter {
     this.copilot = new Copilot(config.copilot, this.knowledge, { policy: this.policy, provider: this.engine, lane: this.lane, getLocale });
     this.insights = new InsightEngine(config.insights, this.engine, this.knowledge, {
       getKnowledge: () => this.activeKnowledge(),
-      getContext: () => this.context.snapshot(),
+      getContext: () => this.promptContext(),
+      getPromptState: state => this.promptState(state),
       getAttachments: () => this.attachments.contextItems(null, { remote: this.engine.isRemoteActive() }),
       isRichMode: () => this.engine.isRemoteActive(),
       getLocale,
@@ -114,7 +133,7 @@ class MeetingRuntime extends EventEmitter {
 
   /** Motor dual: local padrao + DeepSeek V4 Flash opt-in (sessao publica + egress-guard + failover). */
   createEngine(config, adapters) {
-    const local = adapters.provider ?? createProvider(config.copilot, { policy: this.policy, lane: this.lane });
+    const local = adapters.provider ?? createProvider(config.copilot, { policy: this.policy, lane: this.lane, getModel: () => this.localModel() });
     let remote = adapters.remoteProvider ?? null;
     if (!remote && !adapters.provider && config.remote?.provider) {
       try {
@@ -136,6 +155,7 @@ class MeetingRuntime extends EventEmitter {
     const messages = {
       sensitive_term: msg(this.locale, 'fallbackSensitive'),
       confidential_source: msg(this.locale, 'fallbackConfidential'),
+      guard_invalid: msg(this.locale, 'fallbackGuardInvalid'),
       vision_local: msg(this.locale, 'fallbackVision'),
       remote_error: msg(this.locale, 'fallbackRemoteError', detail.cooldownSec ?? 45),
     };
@@ -232,8 +252,62 @@ class MeetingRuntime extends EventEmitter {
     };
   }
 
+  /** Modelo local em uso: o do Modo leve, quando ligado, ou o configurado. */
+  localModel() {
+    const cfg = this.config.copilot;
+    if (this.lightMode && this.trustedLocal) return LIGHT_MODEL;
+    return cfg.model || PRESETS[cfg.provider]?.model || '';
+  }
+
+  /** Alinha a pista ao que esta ligado: Radar, Responder sozinho e Conduzir seguram o modelo carregado. */
+  syncLane() {
+    if (!this.lane || !this.session.capturing) return;
+    const { insights, autoAnswer, steering } = this.features;
+    const local = !this.engine.isRemoteActive();
+    const pinned = local && (insights || autoAnswer || steering);
+    this.lane.configure?.({ model: this.localModel(), parallel: laneSlots({ radar: local && insights, configured: this.config.llmLane?.parallel ?? 1 }) });
+    this.lane.setPinned?.(pinned);
+    if (pinned) this.lane.prewarm?.();
+  }
+
+  /** Campo de pergunta em foco: comeca a carregar o modelo enquanto a pessoa digita. */
+  prewarmModel() {
+    if (this.session.capturing && !this.engine.isRemoteActive()) this.lane?.prewarm?.();
+    return { accepted: true };
+  }
+
+  /** A primeira pergunta tambem paga a carga do modelo; sem folga, ela viraria timeout sem trecho da base. */
+  answerBudgetMs(useRemote = this.engine.isRemoteActive()) {
+    const mayLoad = this.lane && this.lane.state !== 'ready' && this.session.capturing && !useRemote;
+    return ANSWER_BUDGET_MS + (mayLoad ? LOAD_BUDGET_MS : 0);
+  }
+
+  laneChanged(state) {
+    this.sendStatus();
+    if (state === 'ready') void this.suggestLightMode();
+  }
+
+  /** Com o modelo carregado e o Mac sem folga, sugere o Modo leve uma vez por reuniao; nunca troca sozinho. */
+  async suggestLightMode() {
+    if (this.lightMode || this.memoryWarned || !this.lightInstalled()) return;
+    let level;
+    try { level = await this.memoryPressure(); } catch { return; } // Sem leitura nao ha o que sugerir.
+    if (!(level >= PRESSURE_WARN) || this.memoryWarned || this.lightMode || !this.session.capturing) return;
+    this.memoryWarned = true;
+    this.send('log', { level: 'info', message: msg(this.locale, 'lowMemorySuggestion') });
+  }
+
+  setLightMode(enabled) {
+    if (enabled && !this.trustedLocal) throw new HttpError(409, msg(this.locale, 'lightModeLocalOnly'));
+    if (enabled && !this.lightInstalled()) throw new HttpError(409, msg(this.locale, 'lightModeMissing', LIGHT_MODEL));
+    this.lightMode = enabled;
+    // O llama precisa do filtro de linguagem de decisao; o gemma perde acerto com ele (config.js).
+    this.insights.config = { ...this.config.insights, ...(enabled ? { localDecisionCue: true } : {}) };
+  }
+
   /** Interruptores da sessão (Responder sozinho, Radar, Contexto, Conduzir, Modo): só em memória. */
-  setFeatures({ autoAnswer, insights, liveContext, steering, mode } = {}) {
+  setFeatures({ autoAnswer, insights, liveContext, steering, mode, lightMode } = {}) {
+    if (typeof lightMode === 'boolean') this.setLightMode(lightMode);
     if (typeof liveContext === 'boolean') {
       this.features.liveContext = liveContext;
       if (!liveContext) this.liveContext.forget();
@@ -261,8 +335,9 @@ class MeetingRuntime extends EventEmitter {
         else this.insights.stop();
       }
     }
+    this.syncLane();
     this.sendStatus();
-    return { features: { ...this.features }, mode: this.context.mode };
+    return { features: { ...this.features, lightMode: this.lightMode }, mode: this.context.mode };
   }
 
   send(event, data) { this.emit('event', event, data); }
@@ -289,7 +364,7 @@ class MeetingRuntime extends EventEmitter {
       visualCount: this.visuals.items.length,
       startedAt: this.session.transcript[0]?.at ?? null,
       sessionEpoch: this.session.epoch,
-      config: { provider: cfg.copilot.provider, model: cfg.copilot.model || PRESETS[cfg.copilot.provider]?.model || 'não definido',
+      config: { provider: cfg.copilot.provider, model: this.localModel() || 'não definido', lightMode: this.lightMode, modelState: this.lane?.state ?? null,
         effort: cfg.copilot.effort, fast: cfg.copilot.fast, language: cfg.asr.language, insights: this.features.insights, autoAnswer: this.features.autoAnswer, liveContext: this.features.liveContext, steering: this.features.steering, mode: this.context.mode,
         captureSystem: cfg.capture.system, captureMic: cfg.capture.mic } };
   }
@@ -396,7 +471,8 @@ class MeetingRuntime extends EventEmitter {
   }
 
   /** Edicao direta de itens do Radar pelo usuario (adicionar assunto, fixar, editar, resolver, dispensar). */
-  mutateRadarItem(payload) {
+  mutateRadarItem({ selectedText = '', ...payload }) {
+    if (payload.action === 'add' && this.keepLocal({ selection: { free: selectedText } })) throw new HttpError(409, msg(this.locale, 'radarRestrictedText'));
     const state = this.insights.mutate(payload);
     if (!state) throw new HttpError(400, 'Alteração inválida no Radar.');
     if (payload.action === 'add' && payload.field === 'topics' && payload.focus) {
@@ -447,12 +523,13 @@ class MeetingRuntime extends EventEmitter {
       const visual = await this.visuals.generate({
         promptText: payload.prompt ?? '',
         kind: payload.kind ?? 'auto',
-        context: this.context.snapshot(),
+        context: this.promptContext(),
         window: this.session.transcript.slice(-20),
         selection,
         attachments,
         refineId: payload.refineId ?? null,
         signal,
+        localOnly: this.keepLocal({ typed: payload.prompt, selection, visual: payload.refineId ? this.visuals.get(payload.refineId) : null }),
       });
       this.send('visual', visual);
       this.sendStatus();
@@ -473,12 +550,13 @@ class MeetingRuntime extends EventEmitter {
       return Promise.resolve(null);
     }
     return this.steering.run({
-      state: this.insights.state,
-      context: this.context.snapshot(),
+      state: this.promptState(this.insights.state),
+      context: this.promptContext(),
       window: this.session.transcript.slice(-16),
       selection,
       attachments: this.attachments.contextItems(null, { remote: this.engine.isRemoteActive() }),
       force,
+      ...(this.keepLocal({ selection }) ? { engine: 'local' } : {}),
     });
   }
 
@@ -487,6 +565,39 @@ class MeetingRuntime extends EventEmitter {
     const move = await this.maybeSteer({ selection, force: true });
     if (!move) throw new HttpError(502, 'Não consegui sugerir um movimento agora. Tente com mais contexto ou tema.');
     return { move };
+  }
+
+  /**
+   * Com IA remota ativa, texto que pode ter vindo da base confidencial fica no modelo local, com aviso.
+   * Selecao: so segue se foi falada na reuniao ou escrita pelo motor remoto. Digitado: nao pode repetir nota.
+   */
+  keepLocal({ typed = '', selection = null, visual = null }) {
+    if (!this.engine.isRemoteActive()) return false;
+    const answers = this.session.answers.filter(answer => answer.engine === 'deepseek').map(answer => answer.text);
+    const shared = [...this.session.transcript.map(entry => entry.text), ...answers];
+    const selected = selection?.free ?? selection?.text ?? ''; // Sem a parte livre separada, confere tudo.
+    const restricted = !isSharedText(selected, shared) || this.confidentialText.includes(typed)
+      || Boolean(visual && visual.engine !== 'deepseek');
+    if (restricted) this.onEngineEvent('fallback', { reason: 'confidential_source' });
+    return restricted;
+  }
+
+  /** Tema, objetivo, pauta e calibracao para o prompt; com IA remota ativa, sem o que repete nota confidencial. */
+  promptContext() {
+    const context = this.context.snapshot();
+    if (!this.engine.isRemoteActive()) return context;
+    const open = value => !this.confidentialText.includes(value);
+    const keep = value => (open(value) ? value : '');
+    return { ...context, theme: keep(context.theme), goal: keep(context.goal), focusTopic: keep(context.focusTopic),
+      agenda: (context.agenda ?? []).filter(open),
+      clarifications: (context.clarifications ?? []).filter(item => open(item.question) && open(item.answer)) };
+  }
+
+  /** Radar para o prompt: item digitado a mao pode repetir nota confidencial, e nao segue para a IA remota. */
+  promptState(state) {
+    if (!this.engine.isRemoteActive()) return state;
+    return Object.fromEntries(Object.entries(state).map(([field, items]) => [field,
+      Array.isArray(items) ? items.filter(item => !this.confidentialText.includes(item.label ?? item.text)) : items]));
   }
 
   resolveSelection(selectedIds = [], selectedText = '') {
@@ -498,7 +609,7 @@ class MeetingRuntime extends EventEmitter {
     if (free && !parts.some(line => line.includes(free))) parts.push(free);
     if (parts.length === 0) return null;
     const first = entries[0] ?? null;
-    return { text: parts.join('\n'), ids, segmentId: first?.id ?? null, segmentAt: first?.at ?? null };
+    return { text: parts.join('\n'), free, ids, segmentId: first?.id ?? null, segmentAt: first?.at ?? null };
   }
   /** Prompt do whisper-server: vocabulario curado + termos da base (se ligado). Sem os termos no status. */
   asrPrompt() {
@@ -573,6 +684,7 @@ class MeetingRuntime extends EventEmitter {
     if (value.engine === 'local') {
       this.engine.setMode('local');
       this.policy.reset();
+      this.syncLane();
       this.sendStatus();
       return { engine: this.engine.status() };
     }
@@ -582,6 +694,7 @@ class MeetingRuntime extends EventEmitter {
     if (value.engine === 'deepseek') {
       try { this.engine.setMode('deepseek'); } catch (error) { throw new HttpError(400, error.message); }
     }
+    this.syncLane();
     this.sendStatus();
     return { engine: this.engine.status() };
   }
@@ -624,8 +737,10 @@ class MeetingRuntime extends EventEmitter {
       signal.throwIfAborted();
       if (epoch !== this.session.epoch) throw new Error('Sessão encerrada.');
       this.session.activate();
-      // Sem await: a captura nao espera o modelo carregar; ate a pista subir, vale o Ollama compartilhado.
-      this.lane?.start();
+      // So arma: o modelo carrega no primeiro uso de IA. Quem so transcreve nao paga a memoria dele.
+      this.memoryWarned = false;
+      this.lane?.arm?.();
+      this.syncLane();
       this.capture.start();
       this.startPartials();
       if (this.features.insights) this.insights.start(() => this.session.transcript);
@@ -821,9 +936,11 @@ class MeetingRuntime extends EventEmitter {
     this.session.lastAutoAnswerAt = Date.now();
     const epoch = this.session.epoch;
     const id = randomUUID();
-    const signal = AbortSignal.any([controller.signal, this.session.controller.signal, AbortSignal.timeout(35_000)]);
+    // A pergunta automatica e a propria fala da reuniao; so texto do usuario precisa de conferencia.
+    const restricted = engine !== 'local' && this.keepLocal({ typed: trigger === 'auto' ? '' : question, selection });
+    const useRemote = engine !== 'local' && !restricted && this.engine.isRemoteActive();
+    const signal = AbortSignal.any([controller.signal, this.session.controller.signal, AbortSignal.timeout(this.answerBudgetMs(useRemote))]);
     const active = () => epoch === this.session.epoch && !signal.aborted && this.session.currentAnswer === controller;
-    const useRemote = engine !== 'local' && this.engine.isRemoteActive();
     // Modelo local atende 1 pedido por vez: a resposta passa na frente do ciclo do Radar.
     if (!useRemote && this.trustedLocal) this.insights.yieldToAnswer();
     try {
@@ -836,17 +953,18 @@ class MeetingRuntime extends EventEmitter {
       const extractiveOnly = action === 'answer' && !useRemote && !selection?.text && attachmentIds.length === 0;
       let result;
       if (extractiveOnly) {
-        result = await abortable(this.copilot.answer({ question, transcript: this.session.transcript, snippets },
+        result = await abortable(this.copilot.answer({ question, transcript: this.session.transcript, snippets, engine: 'local' },
           delta => { if (active()) this.send('answer:delta', { id, delta }); }, signal), signal);
       } else {
         const images = !useRemote && this.config.extract?.localVision && attachmentIds.length
           ? this.attachments.imagePayloads(attachmentIds) : [];
         result = await abortable(this.copilot.askAction({
           question, action: action === 'answer' ? 'custom' : action, transcript: this.session.transcript,
-          snippets, context: this.context.snapshot(), selection, attachments: attachCtx, images, engine,
+          snippets, context: this.promptContext(), selection, attachments: attachCtx, images, engine: useRemote ? engine : 'local',
         }, delta => { if (active()) this.send('answer:delta', { id, delta }); }, signal), signal);
       }
       if (!active()) return;
+      if (restricted) result = { ...result, fallbackReason: 'confidential_source' };
       const resolvedEngine = result.engine ?? (useRemote ? 'deepseek' : 'local');
       this.session.recordAnswer({ id, question, action, text: result.text, sources: result.sources, coverage: result.coverage,
         engine: resolvedEngine, fallbackReason: result.fallbackReason ?? null, segmentId, segmentAt, at: Date.now() });
@@ -864,14 +982,15 @@ class MeetingRuntime extends EventEmitter {
     }
   }
 
-  async brief(input) {
+  async brief(input, { selectedText = '' } = {}) {
     const topic = input.trim();
     if (!topic) throw new HttpError(400, msg(this.locale, 'briefEmptyError'));
     if (this.manualBrief) throw new HttpError(409, msg(this.locale, 'briefBusyError'), 'busy');
     const epoch = this.session.epoch;
     this.manualBrief = true;
     let card = null;
-    try { card = await this.insights.brief({ label: topic, kind: 'tecnico' }, this.session.transcript.slice(-this.config.insights.windowSegments), { force: true }); }
+    try { card = await this.insights.brief({ label: topic, kind: 'tecnico' }, this.session.transcript.slice(-this.config.insights.windowSegments),
+      { force: true, localOnly: this.keepLocal({ typed: topic, selection: { free: selectedText } }) }); }
     finally { if (epoch === this.session.epoch) this.manualBrief = false; }
     // Sem cartão (modelo fora do ar, cancelado ou fila cheia): o cliente precisa saber para não apagar o assunto digitado.
     if (!card) throw new HttpError(502, msg(this.locale, 'briefFailedError'), 'brief_failed');

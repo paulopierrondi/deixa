@@ -27,6 +27,7 @@ test('helpers puros 0.3.0: formatClock, readinessView, engineButtonView e tags',
 
   assert.equal(engineTagLabel('deepseek'), 'DeepSeek');
   assert.equal(engineTagLabel('local', 'sensitive_term'), 'Local (protegido)');
+  assert.equal(engineTagLabel('local', 'guard_invalid'), 'Local (protegido)');
   assert.equal(engineTagLabel('local', 'remote_error'), 'Local (reserva)');
   assert.equal(actionTagLabel('rebut'), 'Objeção');
   assert.equal(actionTagLabel('answer'), 'Resposta');

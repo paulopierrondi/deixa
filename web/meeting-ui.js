@@ -111,10 +111,16 @@ export function statusLine(state) {
 }
 
 /** Rodapé sem jargão: modelo, tamanho da base e onde a transcrição roda. */
+/** O que muda no modelo local: precisão menor no Modo leve e carga em andamento. */
+function localModelNote(cfg) {
+  const notes = [cfg.lightMode ? 'modo leve, menos preciso' : '', cfg.modelState === 'loading' ? 'carregando' : ''].filter(Boolean);
+  return notes.length ? ` (${notes.join(', ')})` : '';
+}
+
 export function footerLine(state, now = Date.now()) {
   const cfg = state?.config ?? {};
   const chunks = state?.knowledgeChunks ?? 0;
-  const model = cfg.provider === 'ollama' ? `Modelo local ${cfg.model}` : `Modelo ${cfg.provider}:${cfg.model}`;
+  const model = cfg.provider === 'ollama' ? `Modelo local ${cfg.model}${localModelNote(cfg)}` : `Modelo ${cfg.provider}:${cfg.model}`;
   const base = chunks === 0 ? 'base vazia' : `${count(chunks, 'trecho', 'trechos')} na base`;
   const echoes = state?.stats?.echoSuppressed;
   const vault = vaultNote(state?.knowledgeSync, now);
@@ -240,9 +246,10 @@ export function asrStalledAlert(state) {
 // --- Resposta legível na call (bloco 3) ---
 
 /** Enquanto a resposta não chega: nada de streaming falso, só o tempo de espera. */
-export function answerWaitLabel(seconds) {
+export function answerWaitLabel(seconds, modelState = null) {
   const s = Math.max(0, Math.floor(seconds));
-  return s < 1 ? 'verificando na base…' : `verificando na base… ${s} s`;
+  const step = modelState === 'loading' ? 'carregando o modelo…' : 'verificando na base…';
+  return s < 1 ? step : `${step} ${s} s`;
 }
 
 /** Depois que a resposta chega: tempo total em PT-BR ("respondida em 4,2 s"). */
@@ -287,6 +294,7 @@ export function featureView(state) {
     insights: Boolean(state?.config?.insights),
     liveContext: Boolean(state?.config?.liveContext),
     steering: Boolean(state?.config?.steering),
+    lightMode: Boolean(state?.config?.lightMode),
     mode: state?.config?.mode || 'geral',
   };
 }
@@ -655,7 +663,7 @@ export function isSearchShortcut(event) {
 /** Rótulo honesto do motor usado em cada resposta ou insight. */
 export function engineTagLabel(engine, fallbackReason) {
   if (engine === 'deepseek') return 'DeepSeek';
-  if (fallbackReason === 'sensitive_term' || fallbackReason === 'confidential_source') return 'Local (protegido)';
+  if (['sensitive_term', 'confidential_source', 'guard_invalid'].includes(fallbackReason)) return 'Local (protegido)';
   if (fallbackReason === 'remote_error' || fallbackReason === 'cooldown') return 'Local (reserva)';
   if (fallbackReason === 'vision_local') return 'Local (visão)';
   return 'Local';

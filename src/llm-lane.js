@@ -1,17 +1,23 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
+import { homedir, totalmem } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { EgressPolicy, networkSignal } from './policy.js';
+import { abortable } from './session.js';
 
 /**
  * Pista dedicada do modelo local durante a reuniao (0.2.9).
  *
  * O Ollama compartilhado (11434) tambem atende as automacoes, com 1 modelo carregado e 1 pedido
  * por vez: qualquer automacao derrubava ou bloqueava o modelo da Deixa no meio da reuniao.
- * Com a captura ligada a Deixa sobe o proprio `ollama serve` em 11435, com contexto de 8k (os
- * prompts da Deixa ficam abaixo de ~4k tokens; o padrao do servidor era 32k, 9,2 GB em memoria)
- * e o modelo carregado ate o fim. Ao parar a captura o processo morre e a memoria volta.
+ * A Deixa sobe o proprio `ollama serve` em 11435, com contexto de 8k (os prompts da Deixa ficam
+ * abaixo de ~4k tokens; o padrao do servidor era 32k, 9,2 GB em memoria).
+ *
+ * 0.4.1: sob demanda. A captura so arma a pista (`arm`); o modelo carrega no primeiro uso
+ * (`acquire`, chamado pelo provider) ou no aviso de uso proximo (`prewarm`), e sai apos `idleMs` sem
+ * pedido, salvo com um recurso continuo ligado (`setPinned`). Ao parar a captura o processo morre.
  * Sem o binario, ou se a pista nao subir, tudo segue pelo Ollama compartilhado.
  */
 export const LANE_PORT = 11435;
@@ -50,6 +56,22 @@ function portOpen(port = LANE_PORT, timeoutMs = 300) {
   });
 }
 
+const IDLE_MS = 10 * 60_000;
+const RETRY_MS = 60_000;
+const SMALL_MAC_BYTES = 16 * 1024 ** 3;
+
+/** Uma vaga basta para o chat; a segunda so paga quando o Radar disputa com ele, e nunca em Mac de 16 GB. */
+export function laneSlots({ radar, configured, totalBytes = totalmem() }) {
+  return radar && totalBytes > SMALL_MAC_BYTES ? configured : 1;
+}
+
+/** O modelo esta baixado? Le o manifesto do Ollama, sem rede nem processo. */
+export function modelInstalled(model, { env = process.env, exists = existsSync } = {}) {
+  const [name, tag = 'latest'] = model.split(':');
+  const root = env.OLLAMA_MODELS || join(env.HOME || homedir(), '.ollama', 'models');
+  return exists(join(root, 'manifests', 'registry.ollama.ai', 'library', name, tag));
+}
+
 const NO_RECORD = { remember() {}, forget() {}, reclaim: () => false };
 
 /**
@@ -77,7 +99,7 @@ export function pidRecord(pidFile) {
 
 export class LlmLane {
   constructor(config, { model, spawnImpl = spawn, probe = portOpen, exists = existsSync, fetchImpl = fetch, wait = delay,
-    record = pidRecord(config.pidFile), watchMs = 10_000 } = {}) {
+    record = pidRecord(config.pidFile), watchMs = 10_000, idleMs = config.idleMs ?? IDLE_MS, now = Date.now } = {}) {
     this.config = config;
     this.model = model;
     this.spawnImpl = spawnImpl;
@@ -94,7 +116,98 @@ export class LlmLane {
     this.watchMs = watchMs;
     this.watch = null;
     this.exited = Promise.resolve();
+    this.idleMs = idleMs;
+    this.now = now;
+    this.wanted = { model, parallel: config.parallel ?? 1 };
+    this.running = null;
+    this.armed = false;
+    this.pinned = false;
+    this.active = 0;
+    this.lastUsedAt = 0;
+    this.failedAt = null;
+    this.starting = null;
+    this.onChange = () => {};
   }
+
+  /** Captura ligada: a pista pode carregar quando alguem precisar dela. Nao carrega nada agora. */
+  arm() { this.armed = true; this.failedAt = null; }
+
+  /** Recurso continuo ligado (Radar, Responder sozinho, Conduzir): o modelo nao sai por ociosidade. */
+  setPinned(pinned) {
+    if (this.pinned && !pinned) this.lastUsedAt = this.now();
+    this.pinned = pinned;
+  }
+
+  /** Modelo e pedidos simultaneos desejados; vale na proxima carga, ou ja, se a pista estiver parada de pedidos. */
+  configure({ model = this.wanted.model, parallel = this.wanted.parallel } = {}) {
+    if (model !== this.wanted.model) this.failedAt = null; // A falha era do outro modelo.
+    this.wanted = { model, parallel };
+    this.model = model;
+    if (this.ready && this.#stale()) this.prewarm();
+  }
+
+  /** Uso proximo (campo de pergunta em foco, recurso ligado): comeca a carga sem ninguem esperar. */
+  prewarm() {
+    if (!this.armed) return;
+    void this.acquire().then(release => release());
+  }
+
+  /**
+   * Reserva a pista para um pedido, carregando o modelo se preciso, e devolve quem libera. Esperar aqui
+   * evita o modelo duplicado: antes, o pedido feito durante a carga ia ao Ollama compartilhado.
+   */
+  async acquire(signal) {
+    if (!this.armed || this.#coolingDown()) return () => {};
+    this.active += 1;
+    this.lastUsedAt = this.now();
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.active -= 1;
+      this.lastUsedAt = this.now();
+      if (this.active === 0 && this.armed && this.ready && this.#stale()) this.prewarm();
+    };
+    try {
+      await (signal ? abortable(this.#ensure(), signal) : this.#ensure());
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  async #ensure() {
+    if (this.starting) return this.starting;
+    // Troca de modelo ou de vagas exige outro servidor; com pedido em voo, fica para quando ele acabar.
+    if (this.ready && this.#stale() && this.active <= 1) this.#shutdown();
+    if (this.ready) return true;
+    if (this.child) this.#shutdown(); // Processo vivo que parou de responder.
+    const starting = this.start().then(ok => {
+      if (!ok && this.armed && this.starting === starting) this.failedAt = this.now();
+      return ok;
+    }).finally(() => {
+      if (this.starting === starting) this.starting = null;
+      this.onChange(this.state);
+    });
+    this.starting = starting;
+    this.onChange(this.state);
+    return starting;
+  }
+
+  get state() {
+    if (this.starting) return 'loading';
+    return this.ready ? 'ready' : 'idle';
+  }
+
+  /** Vagas a mais nao justificam recarregar; servidor herdado tem as vagas de quem o subiu. */
+  #stale() {
+    if (!this.running) return false;
+    return this.running.model !== this.wanted.model || (!this.adopted && this.running.parallel < this.wanted.parallel);
+  }
+
+  /** Carga que falhou nao e repetida a cada pedido: por 1 min vale o Ollama compartilhado. */
+  #coolingDown() { return this.failedAt !== null && this.now() - this.failedAt < RETRY_MS; }
 
   /** Base OpenAI-compativel da pista quando ela esta no ar; null = usar o Ollama compartilhado. */
   get baseUrl() {
@@ -105,14 +218,16 @@ export class LlmLane {
   async start() {
     if (this.ready || this.child) return this.ready;
     const generation = ++this.generation;
+    const target = { ...this.wanted };
     try {
       // Captura parada e religada logo: o servidor anterior ainda solta a porta; nao herdar um processo morrendo.
       await Promise.race([this.exited, this.wait(5000)]);
       if (generation !== this.generation) return false;
       this.adopted = await this.#adoptOrReclaim();
       const adopted = this.adopted;
-      if (!adopted && !(await this.#spawnOwned(generation))) return false;
+      if (!adopted && !(await this.#spawnOwned(generation, target))) return false;
       if (generation !== this.generation) return false;
+      const loaded = this.model; // Pode ter mudado enquanto o servidor subia.
       await this.warm();
       if (generation !== this.generation) {
         // Parada no meio da carga num servidor herdado: ninguem vai matar, entao descarrega.
@@ -120,10 +235,12 @@ export class LlmLane {
         return false;
       }
       this.ready = true;
+      this.running = { ...target, model: loaded };
+      this.lastUsedAt = this.now();
       this.#watchHealth();
       return true;
     } catch {
-      if (generation === this.generation) this.stop();
+      if (generation === this.generation) this.#shutdown();
       return false;
     }
   }
@@ -139,9 +256,9 @@ export class LlmLane {
     return true;
   }
 
-  async #spawnOwned(generation) {
+  async #spawnOwned(generation, target) {
     if (!this.exists(this.config.binary)) return false;
-    const child = this.spawnImpl(this.config.binary, ['serve'], { env: laneEnvironment(this.config), stdio: ['ignore', 'ignore', 'ignore'] });
+    const child = this.spawnImpl(this.config.binary, ['serve'], { env: laneEnvironment({ ...this.config, parallel: target.parallel }), stdio: ['ignore', 'ignore', 'ignore'] });
     this.child = child;
     this.exited = new Promise(resolve => { child.once('exit', resolve); child.once('error', resolve); });
     const gone = () => { if (this.child === child) { this.child = null; this.ready = false; } };
@@ -153,7 +270,7 @@ export class LlmLane {
       if (generation !== this.generation || this.child !== child) return false;
       if (await this.probe()) return true;
     }
-    this.stop();
+    this.#shutdown();
     return false;
   }
 
@@ -162,8 +279,15 @@ export class LlmLane {
     clearInterval(this.watch);
     this.watch = setInterval(async () => {
       if (this.ready && !(await this.probe())) this.ready = false;
+      this.#unloadIfIdle();
     }, this.watchMs);
     this.watch.unref?.();
+  }
+
+  #unloadIfIdle() {
+    if (!this.ready || this.pinned || this.active > 0 || this.now() - this.lastUsedAt < this.idleMs) return;
+    this.#shutdown();
+    this.onChange(this.state);
   }
 
   /** Um pedido de 1 token carrega o modelo, para a primeira resposta da reuniao nao pagar a carga. */
@@ -185,16 +309,26 @@ export class LlmLane {
    * (processo de outra sessao) nao e morta: so descarrega o modelo (keep_alive 0, aceito no /v1).
    */
   stop() {
+    this.armed = false;
+    this.pinned = false;
+    this.failedAt = null;
+    this.starting = null;
+    this.#shutdown();
+  }
+
+  /** Descarrega e continua armada: o proximo uso carrega de novo. */
+  #shutdown() {
     this.generation += 1;
     clearInterval(this.watch);
     this.watch = null;
-    const unload = this.ready && this.adopted;
+    const unload = this.ready && this.adopted ? this.running?.model : null;
     this.ready = false;
+    this.running = null;
     this.adopted = false;
     const child = this.child;
     this.child = null;
     if (child && child.exitCode === null) child.kill('SIGTERM');
     if (child) this.record.forget();
-    if (unload) this.warm({ keep_alive: 0 }).catch(() => {});
+    if (unload) this.warm({ model: unload, keep_alive: 0 }).catch(() => {});
   }
 }

@@ -418,10 +418,12 @@ export class VisualEngine {
     return this.items.find(item => item.id === id) ?? null;
   }
 
-  async generate({ promptText, kind = 'auto', context, window = [], selection = null, attachments = [], refineId = null, signal }) {
+  async generate({ promptText, kind = 'auto', context, window = [], selection = null, attachments = [], refineId = null, signal, localOnly = false }) {
     const locale = this.getLocale();
     const en = isEnglish(locale);
     const previous = refineId ? this.get(refineId) : null;
+    // Diagrama feito no modelo local pode ter usado a base confidencial: refinar tambem fica local.
+    const restricted = localOnly || Boolean(previous && (previous.localOnly || previous.engine !== 'deepseek'));
     const sections = [];
     if (context) sections.push(formatStableContext(context));
     if (window.length) {
@@ -437,7 +439,7 @@ export class VisualEngine {
     sections.push(`## ${en ? 'VISUAL REQUEST' : 'PEDIDO DO VISUAL'}\n${clean(promptText, 800) || defaultReq}${kindHint}`);
 
     const result = await abortable(
-      this.provider.complete({ system: en ? VISUAL_SYSTEM_EN : VISUAL_SYSTEM, user: sections.join('\n\n') }, { json: true, maxTokens: 900, signal }),
+      this.provider.complete({ system: en ? VISUAL_SYSTEM_EN : VISUAL_SYSTEM, user: sections.join('\n\n') }, { json: true, maxTokens: 900, signal }, restricted ? { engine: 'local' } : {}),
       signal ?? new AbortController().signal,
     );
     const spec = normalizeVisualSpec(result.text, promptText || msg(locale, 'visualFallbackTitle'));
@@ -450,6 +452,7 @@ export class VisualEngine {
       svgDark: renderVisualSvg(spec, { theme: 'dark' }),
       svgLight: renderVisualSvg(spec, { theme: 'light' }),
       engine: result.engine ?? 'local',
+      localOnly: restricted,
       fallbackReason: result.fallbackReason ?? null,
       usage: result.usage ?? {},
       at: Date.now(),

@@ -150,13 +150,15 @@ export const config = {
     cardMinOverlap: num('MEETLY_CARD_MIN_OVERLAP', 2, 0, 5),
   },
 
-  // Pista dedicada do modelo local durante a reuniao (0.2.9): ollama proprio em 11435, contexto
-  // 8k, carregado do inicio ao fim da captura e desligado ao parar. O app nativo liga; dev/testes nao.
+  // Pista dedicada do modelo local durante a reuniao (0.2.9): ollama proprio em 11435, contexto 8k,
+  // carregado no primeiro uso de IA e desligado ao parar (0.4.1). O app nativo liga; dev/testes nao.
   llmLane: {
     enabled: bool('MEETLY_LLM_LANE', false),
     binary: process.env.MEETLY_OLLAMA_BIN || '/opt/homebrew/bin/ollama',
     contextLength: num('MEETLY_LLM_LANE_CONTEXT', 8192, 2048, 32768),
+    // Pedidos simultaneos com o Radar ligado; sem ele, e em Mac de 16 GB, e sempre 1 (laneSlots).
     parallel: num('MEETLY_LLM_LANE_PARALLEL', 1, 1, 4),
+    idleMs: num('MEETLY_LLM_LANE_IDLE_MS', 600_000, 60_000, 7_200_000),
     // Cache KV da pista (0.2.10): q8_0 por padrao; f16 volta ao cache cheio da 0.2.9.
     kvCacheType: ['f16', 'q8_0', 'q4_0'].includes(process.env.MEETLY_LLM_LANE_KV) ? process.env.MEETLY_LLM_LANE_KV : 'q8_0',
     pidFile: join(tmpdir(), 'deixa-llm-lane.pid'),
