@@ -53,6 +53,8 @@ export const config = {
     binary: process.env.MEETLY_CAPTURE_BIN || join(root, 'bin', 'meetly-capture'),
     system: bool('MEETLY_CAPTURE_SYSTEM', true),
     mic: bool('MEETLY_CAPTURE_MIC', true),
+    // Rascunho ao vivo pelo reconhecedor nativo da Apple (macOS 26+, no aparelho). Sem suporte, volta ao parcial do Whisper.
+    nativeDrafts: bool('MEETLY_NATIVE_DRAFTS', true),
   },
 
   asr: {
@@ -69,6 +71,8 @@ export const config = {
     // Vale apenas quando o app inicia o whisper-server (autostart).
     prompt: process.env.MEETLY_ASR_PROMPT
       ?? loadAsrVocabulary(process.env.MEETLY_ASR_VOCABULARY || join(root, 'knowledge', 'asr-vocabulary.txt')),
+    // Pares "errado => certo" para a grafia da transcricao final (src/asr-corrections.js). Opcional e local.
+    corrections: process.env.MEETLY_ASR_CORRECTIONS || join(root, 'knowledge', 'asr-corrections.txt'),
   },
 
   // Escolha do automatico entre aberturas; vazio = nao guarda.
@@ -219,6 +223,18 @@ export const config = {
     // Arquivo JSON das fontes do Vault (src/knowledge-sync.js). Ausente = sem sincronizacao.
     sourcesFile: (process.env.MEETLY_KNOWLEDGE_SOURCES || '').trim(),
   },
+
+  // Vault inteiro indexado no disco (src/vault-service.js); so com modelo local. Raiz: env ou
+  // `vaultIndex.root` no arquivo de fontes. Vazio = desligado.
+  vault: {
+    root: (process.env.MEETLY_VAULT_ROOT || '').trim(),
+    exclude: (process.env.MEETLY_VAULT_EXCLUDE || '').split(',').map(value => value.trim()).filter(Boolean),
+    // Fora de /tmp: o macOS limpa a pasta temporaria e o indice inteiro seria refeito.
+    db: process.env.MEETLY_VAULT_DB || join(homedir(), 'Library', 'Application Support', 'Meetly', 'vault-index.sqlite'),
+    // Busca semantica pelo Ollama local; vazio desliga e fica so BM25.
+    embedModel: process.env.MEETLY_VAULT_EMBED_MODEL ?? 'nomic-embed-text',
+    embedUrl: process.env.MEETLY_VAULT_EMBED_URL || 'http://127.0.0.1:11434',
+  },
 };
 
 /** Private roots are eligible only for the trusted local provider. */
@@ -231,20 +247,4 @@ export function confidentialAllowed() {
 /** Modelo efetivo: o do env, senao o padrao do preset do provedor. */
 export function resolvedModel() {
   return config.copilot.model || PRESETS[config.copilot.provider]?.model || 'desconhecido';
-}
-
-export function describeConfig() {
-  return {
-    port: config.port,
-    provider: config.copilot.provider,
-    model: resolvedModel(),
-    effort: config.copilot.effort,
-    fast: config.copilot.fast,
-    language: config.asr.language,
-    whisperModel: config.asr.model,
-    insights: config.insights.enabled,
-    knowledgePaths: config.knowledge.paths,
-    captureSystem: config.capture.system,
-    captureMic: config.capture.mic,
-  };
 }

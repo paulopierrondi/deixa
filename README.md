@@ -43,7 +43,22 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
-## What Ships in v0.4.7
+## What's New in v0.5.0 — Live Draft, Domain Spelling & Whole-Vault Search
+
+Measured on an M5 Max with 12 fixed Portuguese clips (142 s of continuous speech, 6 synthetic voices, normal and low volume):
+
+| | v0.4.7 | **v0.5.0** |
+| --- | --- | --- |
+| Spoken word on screen (p50 / p90) | 1.0 s / 1.9 s (Whisper re-transcribed every 2 s) | **0.37 s / 0.74 s** (native live draft) |
+| Final line after the sentence ends (p50) | 0.84 s | 0.86 s (same Whisper Large v3 Turbo, same cut) |
+| Final transcript error rate (normal / low volume) | 2.8% / 4.0% | 2.8% / 4.0% (unchanged) |
+
+- **Live draft while people speak (macOS 26+).** Apple's on-device speech recognizer (`SpeechAnalyzer`) runs on the same audio inside the capture helper and shows a gray draft word by word. When the sentence ends, the Whisper line replaces only the part it covers. Nothing leaves the Mac. On macOS 15 Deixa keeps the previous Whisper draft.
+- **Domain terms spelled right.** Final lines fix the spelling of terms from your vocabulary and notes (`test flight` → `TestFlight`, `cmdb` → `CMDB`) with no model and no delay. Add your own `wrong => right` pairs in `asr-corrections.txt`.
+- **Your whole Obsidian vault in live answers (opt-in, local model only).** Add `"vaultIndex": { "root": "~/Documents/Obsidian Vault" }` to `knowledge-sources.json`. Deixa keeps an on-disk SQLite FTS5 index (plus `nomic-embed-text` vectors from local Ollama when installed, built only outside meetings) and merges it with your curated notes. Searches take about 5 ms. Vault text never reaches DeepSeek mode, and typed text that repeats a vault note keeps the answer local.
+- **Calmer transcript in a narrow window** next to the call: the draft stays put, the final line firms up in place, and the speaker label goes above the text below 600 px.
+
+### Earlier 0.4.x Highlights (v0.4.0–v0.4.7)
 
 > **No more silently lost transcripts:** **Download minutes** now includes the full transcript, and only an action that actually takes the transcript out of the app counts as saved. **Copy minutes** and **Save decisions to KB** tell you they leave it out, and Deixa keeps warning you on quit.
 >
@@ -93,8 +108,12 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 flowchart LR
   Audio["System Audio + Mic (ScreenCaptureKit)"] --> VAD["VAD + Echo Suppression"]
   VAD --> ASR["whisper-server (127.0.0.1)"]
+  Audio --> Draft["Live draft (Apple SpeechAnalyzer, on-device, macOS 26+)"]
+  Draft --> Runtime
   Attachments["Prints ⌘V / PDFs"] --> OCR["ExtractTool (Apple Vision + PDFKit)"]
   KB["Markdown / Obsidian Vault"] --> BM25["BM25 Local Index + Confidential Gate"]
+  Vault["Whole Obsidian Vault (opt-in)"] --> FTS["SQLite FTS5 + local vectors (local model only)"]
+  FTS --> Runtime
   ASR --> Runtime["Deixa Local Runtime (RAM-only)"]
   OCR --> Runtime
   BM25 --> Runtime
@@ -184,6 +203,7 @@ DEEPSEEK_API_KEY="your-key" ./scripts/set-keychain-deepseek.sh
   1. **Manual exports:** `Download minutes` (Markdown that includes the full transcript, saved via browser/WKWebView; `Copy minutes` puts the minutes on the clipboard without it, so the meeting still counts as unsaved) and `Save decisions to KB` (writes structured Markdown into your configured knowledge folder).
   2. **Explicit Agent Handoff (`⌘⇧A` / `Mandar para agente`, `src/agents.js`):** after you inspect the preview and explicitly approve sending meeting content, Deixa creates a `0700` folder (`agentes/<slug>` or `<workspace>/.deixa/<slug>` with `.gitignore` `*`) and writes `PEDIDO.md`, `PROMPT.txt`, optional `CONTEXTO.md` (only the sections you checked — `knowledge/confidencial/` items are omitted), and `abrir-agente.command`. **Retention:** these handoff files are **not deleted automatically** when the meeting session ends or the app closes; they stay on disk until you delete the folder.
 - **Automatic redaction boundaries (`src/egress-guard.js`):** when you opt into remote mode (`DeepSeek`) or agent handoff, Deixa applies best-effort redaction for common credential patterns, spoken passwords, and valid mod-11 CPF/CNPJ numbers plus your local `sensitive-guard.txt` blocklist. Automatic redaction is a **defense-in-depth safety net, not a guarantee** — never enable remote mode or cloud agents on regulated or confidential meetings.
+- **Whole-vault index (opt-in) is the only derived file Deixa keeps on its own:** when you set `vaultIndex.root`, Deixa writes `vault-index.sqlite` (`0600`, in `~/Library/Application Support/Meetly/`) with chunks of your notes and their vectors, skipping chunks that look like credentials. It never contains audio or meeting transcripts. Delete the file to remove it; remove `vaultIndex` to stop it.
 - **Strict loopback HTTP/SSE:** local server binds strictly to `127.0.0.1` with `HttpOnly` per-session token cookies, same-origin enforcement, and strict CSP (`script-src 'self'`).
 - **Confidential boundary enforced in code:** see [SECURITY.md](SECURITY.md) and [knowledge/confidencial/README.md](knowledge/confidencial/README.md).
 

@@ -13,5 +13,9 @@
       "maxFiles": 150,
       "maxBytes": 1200000
     }
-  ]
+  ],
+  "vaultIndex": {
+    "root": "~/Documents/Obsidian Vault",
+    "exclude": ["Rascunhos"]
+  }
 }

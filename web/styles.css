@@ -203,6 +203,9 @@ main {
 .line.fresh { animation: fade var(--motion-fast) ease-out; }
 /* Rascunho: o que ainda está sendo transcrito. Cor secundária e itálico, nunca opacidade (o rótulo mantém o contraste). */
 .line.draft .text { color: var(--muted); font-style: italic; }
+/* Final que substitui o rascunho: só a cor do texto vai de secundária para principal, sem salto de layout. */
+.line.firm .text { animation: firm var(--motion-fast) ease-out; }
+@keyframes firm { from { color: var(--muted); } to { color: var(--text); } }
 @keyframes fade { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 
 .answer {
@@ -406,6 +409,11 @@ footer {
   .switches { order: 5; gap: 0 10px; }
   .switch { gap: 4px; }
   .switch input { width: 14px; height: 14px; }
+  /* Janela estreita ao lado da chamada: quem fala vai para cima e o texto ganha a largura toda. */
+  .line { grid-template-columns: 1fr; gap: 2px; padding: 6px; }
+  .line .who { padding-top: 0; }
+  .line .clock { display: inline; margin-left: 8px; }
+  .line-tools { grid-column: 1; }
 }
 
 /* Sem animação nenhuma: o pulso da captura vira só cor e texto; o cursor da resposta fica fixo. */

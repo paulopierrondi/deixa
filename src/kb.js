@@ -122,6 +122,11 @@ export class KnowledgeBase {
    * @returns {Array<{source: string, heading: string, text: string, score: number}>}
    */
   search(query, limit = 6, { explain = false } = {}) {
+    const local = this.#searchLocal(query, limit, explain);
+    return this.vault ? this.#withVault(query, local, limit, explain) : local;
+  }
+
+  #searchLocal(query, limit, explain) {
     const terms = tokenize(query);
     if (terms.length === 0 || this.chunks.length === 0) return [];
 
@@ -148,7 +153,65 @@ export class KnowledgeBase {
       .sort((left, right) => right.score - left.score)
       .slice(0, limit);
   }
+
+  /**
+   * Indice do Vault inteiro (src/vault-index.js), consultado junto com esta base. So entra em base que
+   * aceita confidencial (modelo local): o Vault nunca alimenta o modo remoto.
+   */
+  attachVault(vault) {
+    this.vault = this.allowConfidential ? vault : null;
+    this.vaultVectors = new Map();
+    return Boolean(this.vault);
+  }
+
+  /**
+   * Embeda a consulta antes da busca (async, com teto de tempo); a proxima `search` com o mesmo texto
+   * usa o vetor e a busca do Vault vira hibrida. Sem embedder ou fora do tempo: segue so BM25.
+   */
+  async warmQuery(query, timeoutMs = 300) {
+    const text = String(query ?? '').trim();
+    if (!this.vault?.embedder || !text || this.vaultVectors.has(text)) return;
+    try {
+      const [vector] = await withTimeout(signal => this.vault.embedder.embed([text], { kind: 'query', signal }), timeoutMs);
+      if (this.vaultVectors.size >= 32) this.vaultVectors.delete(this.vaultVectors.keys().next().value);
+      this.vaultVectors.set(text, vector);
+    } catch { /* embedding e melhoria: BM25 continua valendo */ }
+  }
+
+  /** Une esta base com o Vault: ordem por RRF, sem repetir trecho que o sync ja copiou para a base. */
+  #withVault(query, local, limit, explain) {
+    let hits = [];
+    try { hits = this.vault.search(query, limit, { vector: this.vaultVectors.get(String(query ?? '').trim()) ?? null }); } catch { return local; }
+    const terms = new Set(tokenize(query));
+    const seen = new Set(local.map(entry => fingerprintOf(entry.text)));
+    const vault = hits.filter(hit => !seen.has(fingerprintOf(hit.text))).map(hit => {
+      // `vault`: tudo do Vault conta como confidencial (referencias para agentes, modo remoto).
+      const entry = { ...hit, source: `vault/${hit.source}`, vault: true };
+      if (!explain) return entry;
+      const matchedTerms = [...new Set(tokenize(`${hit.heading} ${hit.text}`))].filter(term => terms.has(term));
+      return { ...entry, matched: matchedTerms.length, matchedTerms };
+    });
+    const fused = new Map();
+    [local, vault].forEach(list => list.forEach((entry, rank) => {
+      const key = `${entry.source}\0${entry.id}`;
+      fused.set(key, { entry, rrf: (fused.get(key)?.rrf ?? 0) + 1 / (60 + rank + 1) });
+    }));
+    return [...fused.values()].sort((a, b) => b.rrf - a.rrf).slice(0, limit).map(({ entry }) => entry);
+  }
 }
+
+/** Corre a tarefa contra o relogio: rejeita no teto mesmo se ela ignorar o sinal. */
+export function withTimeout(task, timeoutMs) {
+  const controller = new AbortController();
+  let timer;
+  // setTimeout com referencia (AbortSignal.timeout nao segura o event loop no Node 22).
+  const expired = new Promise((_, reject) => {
+    timer = setTimeout(() => { const error = new Error('Tempo esgotado.'); controller.abort(error); reject(error); }, timeoutMs);
+  });
+  return Promise.race([Promise.resolve().then(() => task(controller.signal)), expired]).finally(() => clearTimeout(timer));
+}
+
+const fingerprintOf = text => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 240);
 
 export function tokenize(text) {
   return text

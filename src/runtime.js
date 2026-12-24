@@ -3,12 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AudioCapture } from './capture.js';
 import { WhisperClient } from './asr.js';
 import { LlmLane, laneSlots, modelInstalled } from './llm-lane.js';
 import { buildAsrPrompt, deriveVocabulary } from './asr-vocabulary.js';
+import { applyCorrections, buildCorrections, parseCorrectionPairs } from './asr-corrections.js';
 import { Copilot, looksLikeQuestion } from './copilot.js';
 import { classifyUtterance } from './classifier.js';
 import { buildAnswersExport, buildMeetingNote, buildMinutes, meetingNoteFilename, minutesFilename } from './minutes.js';
@@ -22,10 +24,12 @@ import { VisualEngine } from './visuals.js';
 import { EgressGuard } from './egress-guard.js';
 import { ConfidentialText, isSharedText } from './egress-origin.js';
 import { KnowledgeBase, eligibleKnowledgePaths } from './kb.js';
+import { VaultService, resolveVaultConfig } from './vault-service.js';
 import { LiveContext } from './live-context.js';
 import { AgentService, loadAgentsConfig } from './agents.js';
 import { KnowledgeFeed } from './knowledge-feed.js';
 import { SpeechChunker } from './vad.js';
+import { LiveDrafts } from './drafts.js';
 import { AutoDriver, readActivity } from './autopilot.js';
 import { MeetingArchive, transcriptSection } from './archive.js';
 import { Preferences } from './preferences.js';
@@ -81,7 +85,8 @@ class MeetingRuntime extends EventEmitter {
     this.demoMode = false;
     this.policy = new EgressPolicy();
     this.session = new MeetingSession({}, { echo: config.echo });
-    this.capture = adapters.capture ?? new AudioCapture(config.capture);
+    this.drafts = new LiveDrafts();
+    this.capture = adapters.capture ?? new AudioCapture({ ...config.capture, draftLocale: () => this.draftLocale() });
     this.asrVocabulary = buildAsrPrompt(config.asr.prompt);
     this.whisper = adapters.whisper ?? new WhisperClient(config.asr, { promptProvider: () => this.asrPrompt(), languageProvider: () => this.asrLanguage() });
     const trusted = config.copilot.provider === 'ollama' && isTrustedLocal('llm', config.copilot.baseUrl || PRESETS.ollama.baseUrl);
@@ -91,8 +96,10 @@ class MeetingRuntime extends EventEmitter {
     this.knowledge.load();
     this.publicKnowledge = new KnowledgeBase(eligibleKnowledgePaths(config.knowledge, false), config.knowledge.maxChunkChars, false);
     this.publicKnowledge.load();
-    this.confidentialText = new ConfidentialText(() => this.knowledge.chunks);
+    // Texto digitado que repete o Vault (indexado so para o modelo local) tambem fica fora do modo remoto.
+    this.confidentialText = new ConfidentialText(() => this.knowledge.chunks, text => this.knowledge.vault?.containsRun?.(text) ?? false);
     this.feed = this.createFeed(config, adapters);
+    this.vault = this.createVault(config, adapters, trusted);
     this.lane = createLane(config, adapters, trusted);
     if (this.lane) this.lane.onChange = state => this.laneChanged(state);
     this.lightMode = false;
@@ -221,10 +228,30 @@ class MeetingRuntime extends EventEmitter {
       onChange: () => this.sendStatus(), log: (message, level = 'info') => this.send('log', { level, message }), ...adapters.feed });
   }
 
+  /** Vault inteiro so com modelo local e raiz configurada; falha ao abrir o indice nunca derruba o app. */
+  createVault(config, adapters, trusted) {
+    if (adapters.vault !== undefined) return adapters.vault;
+    const resolved = trusted && config.vault ? resolveVaultConfig({ ...config.vault, sourcesFile: config.knowledge.sourcesFile }) : null;
+    if (!resolved) return null;
+    try {
+      const service = new VaultService({ ...config.vault, ...resolved }, { knowledge: this.knowledge,
+        isBusy: () => this.session.capturing || Boolean(this.preparation), log: (message, level = 'info') => this.send('log', { level, message }) });
+      service.start();
+      return service;
+    } catch {
+      this.send('log', { level: 'warn', message: 'Não consegui abrir o índice do Vault; a base local segue valendo.' });
+      return null;
+    }
+  }
+
   bindEvents() {
-    this.capture.on('pcm', ({ source, samples }) => { if (this.session.capturing || this.preparation || this.nextLive()) this.chunkers?.[source]?.push(samples); });
-    this.capture.on('error', () => this.captureFailed(captureExitFailure(null)));
-    this.capture.on('exit', (code, detail) => this.captureFailed(captureExitFailure(code, detail)));
+    this.capture.on('pcm', ({ source, samples, offset }) => {
+      if (this.session.capturing || this.preparation || this.nextLive()) this.chunkers?.[source]?.push(samples, offset);
+    });
+    this.capture.on('draft', ({ source, draft }) => this.onDraft(source, draft));
+    this.capture.on('start', () => this.drafts.detach());
+    this.capture.on('error', () => { this.drafts.detach(); this.captureFailed(captureExitFailure(null)); });
+    this.capture.on('exit', (code, detail) => { this.drafts.detach(); this.captureFailed(captureExitFailure(code, detail)); });
     this.session.on('transcript', entry => {
       this.send('transcript', entry);
       if (this.features.liveContext && this.session.capturing) this.liveContext.onEntry(entry);
@@ -278,6 +305,63 @@ class MeetingRuntime extends EventEmitter {
     const { language } = this.config.asr;
     if (language !== 'interface') return language;
     return isEnglish(this.locale) ? 'auto' : 'pt';
+  }
+
+  /** Idioma do rascunho nativo: segue o do Whisper; `auto` usa o da tela. Null desliga. */
+  draftLocale() {
+    if (!this.config.capture?.nativeDrafts) return null;
+    const language = this.asrLanguage();
+    if (language === 'pt') return 'pt-BR';
+    if (language === 'en') return 'en-US';
+    return isEnglish(this.locale) ? 'en-US' : 'pt-BR';
+  }
+
+  onDraft(speaker, draft) {
+    if (draft.ready) { this.drafts.ready(speaker); return; }
+    if (!this.session.capturing) return;
+    this.showDraft(speaker, this.drafts.update(speaker, draft));
+  }
+
+  /** Rascunho e so exibicao; o do microfone que repete o que veio da chamada (eco) nao aparece. */
+  showDraft(speaker, text) {
+    if (text === null || text === undefined) return;
+    if (speaker === 'me' && text) {
+      const now = Date.now();
+      const window = { at: now - 3000, durationMs: 3000 };
+      const remotes = [...this.session.transcript.slice(-12).filter(entry => entry.speaker === 'remote'),
+        { speaker: 'remote', text: this.drafts.shown.remote, ...window }];
+      if (isEcho({ speaker, text, ...window }, remotes, this.config.echo ?? ECHO_DEFAULTS)) text = '';
+    }
+    this.send('partial', { sessionId: this.session.id, speaker, text: applyCorrections(text, this.asrCorrections()).slice(-2000), native: true });
+  }
+
+  /** Tabela de grafia (vocabulario curado + termos da base + pares do usuario); refeita quando a base recarrega. */
+  asrCorrections() {
+    if (this.corrections) return this.corrections;
+    const curated = String(this.config.asr.prompt ?? '').split(/[,;\n]+/).map(term => term.trim()).filter(Boolean);
+    let pairs = [];
+    try { pairs = parseCorrectionPairs(readFileSync(this.config.asr.corrections, 'utf8').slice(0, 65536)); } catch { /* arquivo opcional */ }
+    this.corrections = buildCorrections({ curated, terms: deriveVocabulary(this.knowledge.chunks, { max: 200 }), pairs });
+    return this.corrections;
+  }
+
+  /** Whisper do trecho terminou: depois que a linha final sai (setImmediate), o rascunho coberto sai da tela. */
+  transcribeSegment(speaker, segment, samples, options) {
+    const pending = this.whisper.transcribe(samples, options);
+    if (this.drafts.has(speaker)) {
+      const done = () => setImmediate(() => this.showDraft(speaker, this.drafts.covered(speaker, segment)));
+      pending.then(done, done);
+    }
+    return pending.then(text => (typeof text === 'string' ? applyCorrections(text, this.asrCorrections()) : text));
+  }
+
+  /** Canal sem fala aberta: rascunho que nao virou trecho (ruido descartado pelo corte) expira. */
+  expireDrafts() {
+    for (const speaker of ['remote', 'me']) {
+      const chunker = this.chunkers?.[speaker];
+      if (!this.drafts.has(speaker) || !chunker || chunker.active) continue;
+      this.showDraft(speaker, this.drafts.expire(speaker, chunker.position / 16_000));
+    }
   }
 
   /** Modelo local em uso: o do Modo leve, quando ligado, ou o configurado. */
@@ -384,7 +468,7 @@ class MeetingRuntime extends EventEmitter {
       liveContext: { enabled: this.features.liveContext, minScore: this.liveContext.limits.minScore },
       agents: this.agents.status(),
       asrPending: this.session.asrPending + this.backlog.length, asrStalled: this.session.asrStalled, answering: this.session.currentAnswer !== null,
-      knowledgeChunks: this.knowledge.chunks.length, knowledgeSync: this.feed?.status() ?? { enabled: false }, confidentialAllowed: this.knowledge.allowConfidential,
+      knowledgeChunks: this.knowledge.chunks.length, knowledgeSync: this.feed?.status() ?? { enabled: false }, vault: this.vault?.status() ?? { enabled: false }, confidentialAllowed: this.knowledge.allowConfidential,
       confidentialSkipped: this.knowledge.skippedConfidential, insights: publicState(this.insights.state), briefings: this.insights.briefings,
       transcriptEntries: this.session.transcript.length, answerEntries: this.session.answers.length, stats: this.session.stats,
       privacy: { remotePublic: this.policy.remotePublic, storage: 'ephemeral' },
@@ -662,6 +746,7 @@ class MeetingRuntime extends EventEmitter {
   reloadKnowledge() {
     const count = this.knowledge.load();
     this.publicKnowledge.load();
+    this.corrections = null;
     this.sendStatus();
     return count;
   }
@@ -828,10 +913,15 @@ class MeetingRuntime extends EventEmitter {
   createChunkers(backlog) {
     return Object.fromEntries(['remote', 'me'].map(speaker => [speaker,
       new SpeechChunker(this.config.vad, segment => {
-        // Trecho fechou: parcial em voo perde a vez (o final tem prioridade no
-        // whisper-server serial) e o rascunho sai da tela mesmo sem final.
-        this.partialController?.abort();
-        this.send('partial', { sessionId: this.session.id, speaker, text: '' });
+        if (this.drafts.has(speaker)) {
+          // Rascunho nativo fica na tela ate o final do Whisper cobrir o trecho.
+          this.drafts.begin(speaker, segment);
+        } else {
+          // Trecho fechou: parcial em voo perde a vez (o final tem prioridade no
+          // whisper-server serial) e o rascunho sai da tela mesmo sem final.
+          this.partialController?.abort();
+          this.send('partial', { sessionId: this.session.id, speaker, text: '' });
+        }
         this.enqueueSegment(speaker, segment, backlog);
       })]));
   }
@@ -850,6 +940,9 @@ class MeetingRuntime extends EventEmitter {
     this.context.reset();
     this.backlog = backlog;
     this.chunkers = chunkers;
+    this.corrections = null; // a base pode ter mudado pelo sync desde a ultima reuniao
+    const heard = this.capture.positions ?? {};
+    this.drafts.reset({ remote: (heard.remote ?? 0) / 16_000, me: (heard.me ?? 0) / 16_000 });
     const task = { epoch: this.session.epoch, failure: null, ended };
     this.preparation = task;
     task.promise = this.prepare(task.epoch).finally(() => { if (this.preparation === task) this.preparation = null; });
@@ -861,6 +954,7 @@ class MeetingRuntime extends EventEmitter {
     if (backlog.length >= MAX_BACKLOG_SEGMENTS) {
       this.session.stats.droppedSegments += 1;
       this.log('Fila de transcrição cheia; um segmento foi descartado.');
+      this.showDraft(speaker, this.drafts.covered(speaker, segment));
       return;
     }
     backlog.push([speaker, segment]);
@@ -870,7 +964,8 @@ class MeetingRuntime extends EventEmitter {
   pumpBacklog() {
     while (this.session.capturing && !this.asrRestarting && this.backlog.length && this.session.asrPending < ASR_FEED) {
       const [speaker, segment] = this.backlog.shift();
-      this.session.enqueue(speaker, segment, (samples, options) => this.whisper.transcribe(samples, options));
+      const queued = this.session.enqueue(speaker, segment, (samples, options) => this.transcribeSegment(speaker, segment, samples, options));
+      if (!queued) this.showDraft(speaker, this.drafts.covered(speaker, segment));
     }
   }
 
@@ -998,6 +1093,8 @@ class MeetingRuntime extends EventEmitter {
     this.features = this.defaultFeatures();
     this.liveContext.reset();
     this.chunkers = null; // Never flush a segment into the next meeting.
+    if (handover) this.drafts.reset();
+    else this.drafts.detach(); // o helper para junto; o proximo avisa de novo quando o reconhecedor ligar
     if (!handover) {
       this.capture.stop();
       this.whisper.stop(); // Only an owned whisper process is terminated.
@@ -1018,6 +1115,9 @@ class MeetingRuntime extends EventEmitter {
 
   startPartials() {
     this.stopPartials();
+    // Rascunho nativo que nao virou trecho expira mesmo com o parcial do Whisper desligado.
+    this.draftTimer = setInterval(() => this.expireDrafts(), 1000);
+    this.draftTimer.unref?.();
     const { intervalMs } = this.config.partials ?? {};
     if (!intervalMs) return;
     this.partialTimer = setInterval(() => { void this.pollPartials(); }, intervalMs);
@@ -1027,6 +1127,8 @@ class MeetingRuntime extends EventEmitter {
   stopPartials() {
     clearInterval(this.partialTimer);
     this.partialTimer = null;
+    clearInterval(this.draftTimer);
+    this.draftTimer = null;
   }
 
   /**
@@ -1044,6 +1146,8 @@ class MeetingRuntime extends EventEmitter {
       const remotes = this.session.transcript.slice(-12).filter(entry => entry.speaker === 'remote');
       for (const speaker of ['remote', 'me']) {
         if (this.session.asrPending > 0 || signal.aborted) break;
+        // Canal com rascunho nativo nao gasta o whisper-server com parcial: o final chega antes.
+        if (this.drafts.has(speaker)) continue;
         const chunker = this.chunkers?.[speaker];
         const snap = chunker?.snapshot(this.config.partials.minSpeechMs);
         if (!snap) continue;
@@ -1087,6 +1191,7 @@ class MeetingRuntime extends EventEmitter {
   }
   async close() {
     this.feed?.close();
+    this.vault?.close();
     // Fechando: nada de esperar a fila; o app nativo mata o servidor em 3 s e o Whisper ficaria orfao.
     this.probeGeneration++;
     clearInterval(this.pilotTimer);
@@ -1210,6 +1315,8 @@ class MeetingRuntime extends EventEmitter {
     try {
       const kb = useRemote ? this.publicKnowledge : this.knowledge;
       const query = selection?.text ? `${question} ${selection.text.slice(0, 400)}` : question;
+      // Vault hibrido: embeda a pergunta (ate 250 ms, local) antes da busca; sem embedding segue BM25.
+      if (kb === this.knowledge) await kb.warmQuery?.(query, 250);
       const snippets = this.copilot.retrieve(query, kb);
       this.send('answer:start', { id, question, trigger, action, sessionId: this.session.id, segmentId, segmentAt,
         selectionPreview: selection?.text?.slice(0, 180) ?? null, preview: previewSnippets(snippets) });

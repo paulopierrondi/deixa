@@ -23,6 +23,8 @@ export function isTrustedLocal(operation, input) {
     if (operation === 'asr') return url.port === '8178' && ['/', '/inference'].includes(url.pathname);
     // 11434: Ollama compartilhado; 11435: pista dedicada da Deixa durante a reuniao (llm-lane.js).
     if (operation === 'llm') return ['11434', '11435'].includes(url.port) && /^\/v1(?:\/chat\/completions)?\/?$/.test(url.pathname);
+    // Embeddings do indice do Vault (src/vault-index.js): so o Ollama local, so /api/embed.
+    if (operation === 'embed') return ['11434', '11435'].includes(url.port) && url.pathname === '/api/embed';
     return false;
   } catch { return false; }
 }
@@ -38,8 +40,8 @@ export class EgressPolicy {
   }
 
   assert(operation, input) {
-    if (!['asr', 'llm'].includes(operation)) throw new Error('Operação não permitida.');
-    const checked = endpoint(input, { localOnly: operation === 'asr' });
+    if (!['asr', 'llm', 'embed'].includes(operation)) throw new Error('Operação não permitida.');
+    const checked = endpoint(input, { localOnly: operation !== 'llm' });
     if (checked.local && !isTrustedLocal(operation, input)) throw new Error('Serviço local não permitido.');
     if (!checked.local && !this.remotePublic) throw new Error('IA remota não autorizada nesta sessão pública.');
     return checked.url;

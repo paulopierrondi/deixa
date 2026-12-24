@@ -4,8 +4,6 @@
  * explicit locale selection requests `en`.
  */
 
-export const SUPPORTED_LOCALES = ['pt-BR', 'en'];
-
 /**
  * Normalizes any BCP-47 / POSIX language tag to `'pt-BR'` or `'en'`.
  * Unrecognized non-empty locales map to `fallback` (defaults to `'en'` when

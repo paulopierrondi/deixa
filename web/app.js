@@ -390,6 +390,11 @@ function clearDrafts() {
 function keepDraftsLast() {
   for (const draft of drafts.values()) elements.transcript.append(draft);
 }
+/** Rascunhos ficam no fim do log; so mexe no DOM quando um deles saiu do fim (evita relayout a cada palavra). */
+function draftsAreLast() {
+  const tail = [...elements.transcript.children].slice(-drafts.size);
+  return [...drafts.values()].every(draft => tail.includes(draft));
+}
 function showPartial(partial) {
   if (!partial.text) {
     drafts.get(partial.speaker)?.remove();
@@ -409,9 +414,12 @@ function showPartial(partial) {
     draft.append(who, text);
     drafts.set(partial.speaker, draft);
   }
+  // Rascunho nativo continua na tela depois do final do trecho (so o que o final cobriu sai).
+  if (partial.native) draft.dataset.native = '1';
+  else delete draft.dataset.native;
   draft.querySelector('.text').textContent = `${partial.text} …`;
   elements.transcriptEmpty.hidden = true;
-  elements.transcript.append(draft);
+  if (!draft.isConnected || !draftsAreLast()) elements.transcript.append(draft);
   if (elements.autoscroll.checked) elements.transcript.scrollTop = elements.transcript.scrollHeight;
 }
 
@@ -452,11 +460,16 @@ function retractLines(ids) {
 function addTranscript(entry) {
   if (transcriptIds.has(entry.id)) return;
   transcriptIds.add(entry.id);
-  drafts.get(entry.speaker)?.remove();
-  drafts.delete(entry.speaker);
+  const replaced = drafts.get(entry.speaker);
+  // Rascunho do Whisper some com o final; o nativo fica e o proximo `partial` tira so o que o final cobriu.
+  if (!replaced?.dataset.native) {
+    replaced?.remove();
+    drafts.delete(entry.speaker);
+  }
   elements.transcriptEmpty.hidden = true;
   const line = document.createElement('div');
-  line.className = `line ${entry.speaker} fresh`;
+  // Fala que ja estava em rascunho "firma" (cinza para a cor do texto); fala nova entra com o fade de sempre.
+  line.className = `line ${entry.speaker} ${replaced ? 'firm' : 'fresh'}`;
   line.dataset.id = entry.id;
   const who = document.createElement('span');
   who.className = 'who';

@@ -33,11 +33,17 @@ export class SpeechChunker {
     this.preRoll = [];
     this.active = null;
     this.noiseFloor = options.absoluteFloor;
+    // Amostra absoluta (desde o inicio da captura) do proximo quadro: alinha o trecho com o rascunho do helper.
+    this.position = 0;
   }
 
-  /** @param {Int16Array} chunk */
-  push(chunk) {
+  /**
+   * @param {Int16Array} chunk
+   * @param {number} [at] amostra absoluta do primeiro item do bloco; ausente = continua a contagem
+   */
+  push(chunk, at) {
     if (chunk.length === 0) return;
+    if (Number.isSafeInteger(at) && at >= 0) this.position = at - this.pending.length;
     const merged = new Int16Array(this.pending.length + chunk.length);
     merged.set(this.pending, 0);
     merged.set(chunk, this.pending.length);
@@ -46,6 +52,7 @@ export class SpeechChunker {
     while (merged.length - offset >= this.frameSize) {
       this.#handleFrame(merged.subarray(offset, offset + this.frameSize));
       offset += this.frameSize;
+      this.position += this.frameSize;
     }
     this.pending = merged.slice(offset);
   }
@@ -89,7 +96,8 @@ export class SpeechChunker {
       this.preRoll.push(Int16Array.from(frame));
       if (this.preRoll.length > this.preRollFrames) this.preRoll.shift();
       if (isSpeech) {
-        this.active = { frames: [...this.preRoll, Int16Array.from(frame)], silence: 0, startedAt: Date.now() };
+        const startSample = this.position - (this.preRoll.length - 1) * this.frameSize;
+        this.active = { frames: [...this.preRoll, Int16Array.from(frame)], silence: 0, startedAt: Date.now(), startSample };
         this.preRoll = [];
       }
       return;
@@ -127,6 +135,8 @@ export class SpeechChunker {
       samples,
       startedAt: this.active.startedAt,
       durationMs: Math.round((total / this.sampleRate) * 1000),
+      startSample: this.active.startSample,
+      endSample: this.active.startSample + total,
     });
   }
 }

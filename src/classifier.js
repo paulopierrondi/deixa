@@ -38,6 +38,3 @@ export function classifyUtterance(text) {
   return { kind: 'none', ...INSTRUCTIONS.question };
 }
 
-export function triggerInstruction(kind) {
-  return INSTRUCTIONS[kind] ?? INSTRUCTIONS.question;
-}

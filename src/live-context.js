@@ -160,7 +160,7 @@ export class LiveContext {
   /** Fala final (nunca rascunho). Consulta agora ou agrupa para a próxima janela de 1,5 s. */
   onEntry(entry) {
     const text = typeof entry?.text === 'string' ? entry.text.trim() : '';
-    if (!text || this.knowledge.chunks.length === 0) return;
+    if (!text || (this.knowledge.chunks.length === 0 && !this.knowledge.vault)) return;
     this.history.push({ id: entry.id, at: Number.isFinite(entry.at) ? entry.at : this.clock.now(), text });
     if (this.history.length > 6) this.history.shift();
     this.pending += 1;
@@ -248,7 +248,7 @@ export class LiveContext {
 
   /** Só id, fonte e título: nunca o texto do trecho. Máximo de 6, sem repetir. */
   remember(hit, entryId) {
-    this.recent = [{ id: hit.id, entryId, source: hit.source, heading: hit.heading || '', confidential: isConfidential(hit.source) },
+    this.recent = [{ id: hit.id, entryId, source: hit.source, heading: hit.heading || '', confidential: Boolean(hit.vault) || isConfidential(hit.source) },
       ...this.recent.filter(ref => ref.id !== hit.id)].slice(0, 6);
   }
 

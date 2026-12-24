@@ -31,8 +31,10 @@ export function isSharedText(text, shared) {
 
 /** Procura trechos da base confidencial em texto digitado ou colado; reindexa quando a base recarrega. */
 export class ConfidentialText {
-  constructor(getChunks) {
+  /** @param {() => Array} getChunks @param {(text: string) => boolean} [extra] outra base confidencial (ex.: Vault inteiro) */
+  constructor(getChunks, extra = null) {
     this.getChunks = getChunks;
+    this.extra = extra;
     this.chunks = null;
   }
 
@@ -50,6 +52,7 @@ export class ConfidentialText {
     this.#refresh();
     const normalized = words(text);
     if (!normalized) return false;
+    try { if (this.extra?.(text)) return true; } catch { /* base extra indisponivel: segue a propria */ }
     if (this.titles.has(normalized)) return true;
     const list = normalized.split(' ');
     for (let i = 0; i + RUN_WORDS <= list.length; i += 1) {
