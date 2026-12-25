@@ -6,6 +6,7 @@ import {
 } from './meeting-ui.js';
 import { initDeixaFeatures } from './features-ui.js';
 import { initReviewScreen } from './review-screen.js';
+import { initClientUi } from './client-ui.js';
 import {
   EN_SNIPPETS, applyDomLocale, formatActionTagUi, formatAgentButtonTitleUi, formatAgentNotesUi, formatAgentPersistenceUi, formatAgentPreviewBtnUi, formatAgentPrimaryUi,
   formatAnswerDoneUi, formatAnswerOutcomeUi, formatAnswerPlaceholderUi, formatAnswerWaitUi,
@@ -136,6 +137,7 @@ let askPending = false;
 let featuresPending = false;
 let features = null;
 let reviewScreen = null;
+let clientUi = null;
 let answerBadges = null;
 let radarText = radarPlaceholders({});
 // "Contexto agora": só na memória da janela; sai com a reunião (reset) e nunca vai para ata ou disco.
@@ -426,6 +428,7 @@ function syncLocale(nextRaw) {
   if (lastState?.insights) renderInsights(lastState.insights);
   features?.onLocaleChange?.(uiLocale);
   reviewScreen?.onLocaleChange?.(uiLocale);
+  clientUi?.onLocaleChange?.(uiLocale);
 }
 
 function renderStatus(state) {
@@ -467,6 +470,7 @@ function renderStatus(state) {
   syncPanelTabs();
   features?.onStatus(state);
   reviewScreen?.onStatus(state);
+  clientUi?.onStatus(state);
 }
 
 /** Rótulo e estado do "Salvar na base" saem do estado do servidor; aria-disabled mantém o foco no botão. */
@@ -870,6 +874,7 @@ function startAnswer({ id, question, trigger, action, preview, segmentId, segmen
   if (panelView !== 'all' && panelView !== 'answer') answerUnread = true;
   syncPanelTabs();
   features?.onAnswerChanged?.();
+  clientUi?.onAnswerChanged?.();
 
   const heading = document.createElement('div');
   heading.className = 'question';
@@ -1046,6 +1051,7 @@ function endAnswer(payload) {
     answerBadges.append(eng, prov);
   }
   appendAnswerFooter(payload.sources);
+  clientUi?.onStatus?.(lastState);
 }
 
 const INSIGHT_GROUPS = [
@@ -1621,6 +1627,7 @@ function resetSessionView(nextSessionId = null) {
   toasts = toasts.filter((item) => item.level === 'error');
   syncToasts();
   features?.onReset();
+  clientUi?.onReset?.();
   renderInsights({});
   syncCollapse();
   syncExports();
@@ -1639,6 +1646,8 @@ source.addEventListener('status', (event) => {
   renderStatus(state);
 });
 source.addEventListener('transcript', (event) => addTranscript(JSON.parse(event.data)));
+source.addEventListener('transcript:star', (event) => clientUi?.onStarEvent?.(JSON.parse(event.data)));
+source.addEventListener('transcript:translation', (event) => clientUi?.onTranslationEvent?.(JSON.parse(event.data)));
 source.addEventListener('partial', (event) => showPartial(JSON.parse(event.data)));
 source.addEventListener('retract', (event) => { const ids = JSON.parse(event.data).ids || []; retractLines(ids); retractContext(ids); });
 source.addEventListener('answer:start', (event) => startAnswer(JSON.parse(event.data)));
@@ -2053,6 +2062,7 @@ features = initDeixaFeatures({
   copyAction: copiar,
   elements,
   getState: () => lastState,
+  getClientUi: () => clientUi,
   setPanelView,
   openAgentWithSelection: (selectedText) => {
     openAgentDialog(agentEls.open);
@@ -2061,6 +2071,18 @@ features = initDeixaFeatures({
       onAgentFormChange();
     }
   },
+});
+
+clientUi = initClientUi({
+  post,
+  notify,
+  copyAction: copiar,
+  elements,
+  getState: () => lastState,
+  getLocale: () => uiLocale,
+  getSelectedIds: () => features?.getSelectedIds?.() ?? [],
+  triggerClientReply: () => features?.triggerAction?.('client_reply', { question: elements.askInput.value.trim() }),
+  syncFilterCounts: () => features?.syncFilterCounts?.(),
 });
 
 reviewScreen = initReviewScreen({

@@ -9,7 +9,9 @@ const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/index.html':
   '/features-ui.js': ['features-ui.js', 'text/javascript; charset=utf-8'],
   '/meeting-ui.js': ['meeting-ui.js', 'text/javascript; charset=utf-8'],
   '/review-ui.js': ['review-ui.js', 'text/javascript; charset=utf-8'],
-  '/review-screen.js': ['review-screen.js', 'text/javascript; charset=utf-8'], '/styles.css': ['styles.css', 'text/css; charset=utf-8'] };
+  '/review-screen.js': ['review-screen.js', 'text/javascript; charset=utf-8'],
+  '/client-ui.js': ['client-ui.js', 'text/javascript; charset=utf-8'],
+  '/styles.css': ['styles.css', 'text/css; charset=utf-8'] };
 
 export class HttpError extends Error {
   constructor(status, message, code) { super(message); this.status = status; if (code) this.code = code; }
@@ -206,11 +208,26 @@ export function createApp({ runtime, root, instanceId = '' }) {
     };
   }
 
+  /** Rotas de Eco Governor, destaques ★, follow-up cliente e traducao local (AGE-5799 / v0.8.0). */
+  function v080Routes(payload) {
+    return {
+      '/api/governor/profile': [{ profile: { type: 'string', max: 16 } }, () => runtime.setGovernorProfile(payload.profile)],
+      '/api/model/unload': [{}, () => runtime.unloadModel()],
+      '/api/transcript/star': [{ id: { type: 'string', max: 64 }, starred: { type: 'boolean', optional: true } },
+        () => runtime.toggleTranscriptStar(payload.id, payload.starred)],
+      '/api/client-followup': [{ channel: { type: 'string', max: 16, optional: true }, lang: { type: 'string', max: 16, optional: true }, id: { type: 'string', max: 64, optional: true } },
+        () => runtime.clientFollowup(payload)],
+      '/api/translate': [{ text: { type: 'string', max: 4000, optional: true }, targetLang: { type: 'string', max: 16 }, sourceLang: { type: 'string', max: 16, optional: true }, segmentId: { type: 'string', max: 64, optional: true } },
+        () => runtime.translateText(payload)],
+    };
+  }
+
   async function post(request, response, path) {
     const maxBytes = path === '/api/attachments' ? 12 * 1024 * 1024 : 16384;
     const payload = await body(request, maxBytes);
     const routes = {
       ...summaryRoutes(payload),
+      ...v080Routes(payload),
       '/api/start': [{}, () => runtime.start()],
       '/api/stop': [{ now: { type: 'boolean', optional: true } }, () => runtime.stop(payload)],
       '/api/archive/delete': [{ id: { type: 'string', max: 64 } }, () => runtime.deleteArchived(payload.id)],
@@ -219,7 +236,7 @@ export function createApp({ runtime, root, instanceId = '' }) {
       '/api/locale': [{ locale: { type: 'string', max: 16 } }, () => runtime.setLocale(payload.locale)],
       '/api/demo-session': [{ locale: { type: 'string', max: 16, optional: true } }, () => runtime.loadDemoSession(payload.locale)],
       '/api/session/policy': [{ confirmed: { type: 'boolean', optional: true }, dataClass: { type: 'string', max: 20, optional: true }, sessionId: { type: 'string', max: 64, optional: true }, sessionEpoch: { type: 'number', optional: true }, engine: { type: 'string', max: 20, optional: true } }, () => runtime.consent(payload)],
-      '/api/session/features': [{ autoAnswer: { type: 'boolean', optional: true }, insights: { type: 'boolean', optional: true }, liveContext: { type: 'boolean', optional: true }, steering: { type: 'boolean', optional: true }, mode: { type: 'string', max: 20, optional: true }, lightMode: { type: 'boolean', optional: true } }, () => runtime.setFeatures(payload)],
+      '/api/session/features': [{ autoAnswer: { type: 'boolean', optional: true }, insights: { type: 'boolean', optional: true }, liveContext: { type: 'boolean', optional: true }, steering: { type: 'boolean', optional: true }, mode: { type: 'string', max: 20, optional: true }, lightMode: { type: 'boolean', optional: true }, liveTranslate: { type: 'boolean', optional: true }, translateLang: { type: 'string', max: 16, optional: true } }, () => runtime.setFeatures(payload)],
       '/api/model/prewarm': [{}, () => runtime.prewarmModel()],
       '/api/autopilot': [{ enabled: { type: 'boolean' } }, () => runtime.setPilot(payload.enabled)],
       '/api/ask': [{ question: { type: 'string', max: 4000, optional: true }, action: { type: 'string', max: 24, optional: true }, selectedIds: { type: 'array', max: 20, items: 'string', itemMax: 64, optional: true }, selectedText: { type: 'string', max: 3000, optional: true }, attachmentIds: { type: 'array', max: 10, items: 'string', itemMax: 64, optional: true }, engine: { type: 'string', max: 20, optional: true } }, () => runtime.ask(payload.question ?? '', payload)],

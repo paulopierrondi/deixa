@@ -12,6 +12,11 @@ export const EN_STATIC_BY_ID = {
   'agent-open': { title: 'Send a task to Claude Code, Codex, or Antigravity. Shortcut: ⌘⇧A' },
   'engine-toggle': { title: 'Switch between Local model and DeepSeek on public sessions' },
   'meeting-mode': { 'aria-label': 'Meeting mode', title: 'Adjusts Radar and Steer focus' },
+  'governor-profile': { 'aria-label': 'Mac resource profile', title: 'Controls local model RAM, CPU, and idle unload behavior' },
+  'lane-unload': { text: 'Free RAM', title: 'Unload the local model from RAM immediately without ending the meeting' },
+  'translate-lang': { 'aria-label': 'Translation language', title: 'Target language for local translation' },
+  'copy-client-answer': { text: 'for client', title: 'Copies client-ready text without internal citations or warnings' },
+  'answer-translate-label': { text: 'Translate answer:' },
   'search-open': { title: 'Search transcript, answers, and Radar (⌘K)', 'aria-label': 'Search meeting' },
   'search-input': { placeholder: 'Search transcript, answers, and Radar…', 'aria-label': 'Search meeting' },
   'search-prev': { title: 'Previous match (Shift+Enter)', 'aria-label': 'Previous match' },
@@ -107,7 +112,10 @@ export const EN_STATIC_BY_SELECTOR = [
   ['#transcript-filter [data-filter="all"]', { text: 'All' }],
   ['#transcript-filter [data-filter="remote"]', { text: 'Them' }],
   ['#transcript-filter [data-filter="me"]', { text: 'Me' }],
+  ['#transcript-filter [data-filter="starred"]', { text: '★ Starred' }],
   ['#transcript-filter [data-filter="attachment"]', { text: 'Files' }],
+  ['#toggle-live-translate + span', { text: 'Translate turns' }],
+  ['label.switch:has(#toggle-live-translate)', { title: 'Automatically translates new turns on your Mac (starts off)' }],
   ['#panel-tabs [data-panel-view="all"]', { title: 'Show all panels (⌘1)' }],
   ['#panel-tabs [data-panel-view="transcript"]', { title: 'Focus transcript (⌘2)' }],
   ['#panel-tabs [data-panel-view="answer"]', { title: 'Focus answer (⌘3)' }],
@@ -124,19 +132,24 @@ export const EN_STATIC_BY_SELECTOR = [
   ['.review-text span:nth-of-type(1)', { text: 'The transcript exists only in memory. Download the minutes (they include it) before you quit Deixa.' }],
   ['.review-text span:nth-of-type(2)', { text: 'Save to notes stores decisions and commitments — never the raw transcript.' }],
   ['section[aria-label="Resposta sugerida"] .panel-head h2, section[aria-label="Suggested answer"] .panel-head h2', { text: 'Answer' }],
+  ['#ask-presets [data-preset="client_reply"]', { text: 'Client reply', title: 'Craft a fast, assertive response for the client (⌘⇧C)' }],
   ['#ask-presets [data-preset="steer"]', { text: 'What to ask', title: 'Suggest the next sharp move or question' }],
   ['#ask-presets [data-preset="insight"]', { text: 'Insight now', title: 'Generate a tactical insight for this moment or selection' }],
   ['#ask-presets [data-preset="visual"]', { text: 'Diagram', title: 'Create a clean executive diagram to share on the call' }],
   ['#ask-presets [data-preset="rebut"]', { text: 'Handle objection', title: 'Help respond to an objection from the other party' }],
   ['#ask-presets [data-preset="summarize"]', { text: 'Summarize', title: 'Summarize what has been aligned so far' }],
+  ['#selection-bar [data-sel-action="client_reply"]', { text: 'Client' }],
   ['#selection-bar [data-sel-action="answer"]', { text: 'Answer' }],
   ['#selection-bar [data-sel-action="rebut"]', { text: 'Rebut' }],
+  ['#selection-bar [data-sel-action="translate"]', { text: 'Translate' }],
   ['#selection-bar [data-sel-action="visual"]', { text: 'Diagram' }],
   ['#selection-bar [data-sel-action="brief"]', { text: 'Card' }],
   ['#selection-bar [data-sel-action="ask-custom"]', { text: 'Ask…' }],
   ['#selection-bar [data-sel-action="agent"]', { text: 'Agent' }],
   ['#selection-bar [data-sel-action="clear"]', { 'aria-label': 'Clear selection' }],
+  ['#selection-popover [data-pop-action="client_reply"]', { text: 'Client' }],
   ['#selection-popover [data-pop-action="answer"]', { text: 'Answer' }],
+  ['#selection-popover [data-pop-action="translate"]', { text: 'Translate' }],
   ['#selection-popover [data-pop-action="steer"]', { text: 'Steer' }],
   ['#selection-popover [data-pop-action="visual"]', { text: 'Diagram' }],
   ['#selection-popover [data-pop-action="ask-custom"]', { text: 'Ask…' }],
@@ -174,6 +187,8 @@ export const EN_STATIC_BY_SELECTOR = [
   ['#shortcuts-dialog [data-sc="g2"]', { text: 'Search & panels' }],
   ['#shortcuts-dialog [data-sc="g3"]', { text: 'Transcript, attachments & agents' }],
   ['#shortcuts-dialog [data-sc="ask"]', { text: 'Answer their last turn (or send your question)' }],
+  ['#shortcuts-dialog [data-sc="client-reply"]', { text: 'Craft a fast, assertive reply for the client' }],
+  ['#shortcuts-dialog [data-sc="star-moment"]', { text: 'Highlight an important moment in the transcript (★)' }],
   ['#shortcuts-dialog [data-sc="focus-ask"]', { text: 'Jump straight to Ask input' }],
   ['#shortcuts-dialog [data-sc="search"]', { text: 'Unified search across Transcript, Answer, and Radar' }],
   ['#shortcuts-dialog [data-sc="search-nav"]', { text: 'Jump to next / previous search match' }],
@@ -579,7 +594,7 @@ export function formatContextSectionUi(view, locale) {
 
 export function formatActionTagUi(tag, locale) {
   if (normalizeUiLocale(locale) !== 'en') return tag;
-  const map = { Insight: 'Insight', Objeção: 'Objection', Resumo: 'Summary', Pedido: 'Request', Resposta: 'Answer' };
+  const map = { Cliente: 'Client', Insight: 'Insight', Objeção: 'Objection', Resumo: 'Summary', Pedido: 'Request', Resposta: 'Answer' };
   return map[tag] ?? tag;
 }
 

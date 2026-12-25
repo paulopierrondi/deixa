@@ -43,6 +43,9 @@ import { captureExitFailure, startFailure } from './failures.js';
 import { defaultLocale, isEnglish, msg, normalizeLocale } from './i18n.js';
 import { buildDemoSession } from './demo-session.js';
 import { SummaryService } from './summary-service.js';
+import { evaluatePressure, lanePolicy, normalizeGovernorProfile, selectActiveModel, shouldUseExtractiveFastPath, taskBudget } from './resource-governor.js';
+import { buildClientFollowup } from './client-reply.js';
+import { TranslationService, normalizeTranslationLang } from './translator.js';
 
 const execFileAsync = promisify(execFile);
 const PILOT_POLL_MS = 2000;
@@ -120,6 +123,11 @@ class MeetingRuntime extends EventEmitter {
     this.lightMode = false;
     this.lightInstalled = adapters.lightInstalled ?? (() => modelInstalled(LIGHT_MODEL));
     this.memoryPressure = adapters.memoryPressure ?? memoryPressure;
+    this.totalMemory = adapters.totalMemory ?? totalmem;
+    this.governorProfile = 'auto';
+    this.lastPressure = evaluatePressure({ memoryPressure: 1, totalBytes: this.totalMemory() });
+    this.pressureCheckedAt = 0;
+    this.fastPathHits = 0;
     this.memoryWarned = false;
     this.context = new SessionContext();
     this.attachments = new AttachmentStore({ extractBinary: config.extract?.binary, extractor: adapters.extractor });
@@ -153,6 +161,13 @@ class MeetingRuntime extends EventEmitter {
     });
     this.archive = new MeetingArchive();
     this.preferences = adapters.preferences ?? new Preferences(config.preferencesFile);
+    this.governorProfile = normalizeGovernorProfile(this.preferences.governorProfile ?? config.governor?.profile ?? 'auto');
+    this.translator = adapters.translator ?? new TranslationService({
+      provider: this.trustedLocal ? this.engine : null,
+      canUseLocalLlm: () => this.trustedLocal && !/cloud/i.test(this.localModel()),
+      extractBinary: config.extract?.binary,
+      getGovernor: () => this.governorSnapshot(),
+    });
     this.summary = this.createSummary(config, adapters);
     this.pilot = new AutoDriver({ start: () => this.beginAutomatic(), stop: () => { if (!this.endNext()) void this.finishCapture(); },
       capturing: () => (this.session.capturing && !this.finishTask) || Boolean(this.preparation && !this.preparation.ended) || this.nextLive(), now: adapters.now, limits: adapters.pilotLimits });
@@ -166,6 +181,9 @@ class MeetingRuntime extends EventEmitter {
     this.finishTimeoutMs = adapters.finishTimeoutMs ?? 20000;
     this.probeGeneration = 0;
     this.features = this.defaultFeatures();
+    this.liveTranslate = false;
+    this.translateLang = isEnglish(this.locale) ? 'pt-BR' : 'en';
+    this.syncGovernorInsights();
     this.liveContext = new LiveContext({ knowledge: this.knowledge, sessionId: () => this.session.id, emit: payload => this.send('context', payload),
       limits: { minScore: config.liveContext?.minScore ?? 3.5 }, vocabulary: config.asr?.prompt ?? '' });
     this.agents = this.createAgents(config, adapters);
@@ -390,8 +408,10 @@ class MeetingRuntime extends EventEmitter {
     this.session.on('transcript', entry => {
       this.send('transcript', entry);
       if (this.features.liveContext && this.session.capturing) this.liveContext.onEntry(entry);
+      if (this.liveTranslate && this.session.capturing) this.queueLiveTranslation(entry);
       if (entry.speaker === 'remote') this.scheduleAnswer(entry);
     });
+    this.session.on('transcript:star', payload => { this.send('transcript:star', payload); this.sendStatus(); });
     this.session.on('status', () => { this.pumpBacklog(); this.sendStatus(); });
     // O aviso forte ("A transcrição parou") vem do status; aqui só a primeira falha da sequência.
     this.session.on('asr:error', () => { if (this.session.asrStreak === 1) this.log(msg(this.locale, 'asrErrorFirst')); this.recoverAsr(); });
@@ -499,11 +519,126 @@ class MeetingRuntime extends EventEmitter {
     }
   }
 
-  /** Modelo local em uso: o do Modo leve, quando ligado, ou o configurado. */
+  /** Modelo local em uso: respeita Modo leve manual e Eco Resource Governor (Auto/Eco/Turbo). */
   localModel() {
     const cfg = this.config.copilot;
-    if (this.lightMode && this.trustedLocal) return LIGHT_MODEL;
-    return cfg.model || PRESETS[cfg.provider]?.model || '';
+    const configured = cfg.model || PRESETS[cfg.provider]?.model || '';
+    if (!this.trustedLocal) return configured;
+    return selectActiveModel({
+      profile: this.governorProfile,
+      configuredModel: configured,
+      lightModel: LIGHT_MODEL,
+      lightMode: this.lightMode,
+      lightInstalled: this.lightInstalled(),
+      pressure: this.lastPressure,
+    }).model;
+  }
+
+  /** Estado atual do Eco Resource Governor (perfil, pressao, politica da pista e atalhos 0ms). */
+  governorSnapshot() {
+    const cfg = this.config.copilot;
+    const configured = cfg.model || PRESETS[cfg.provider]?.model || '';
+    const pick = selectActiveModel({
+      profile: this.governorProfile,
+      configuredModel: configured,
+      lightModel: LIGHT_MODEL,
+      lightMode: this.lightMode,
+      lightInstalled: this.lightInstalled(),
+      pressure: this.lastPressure,
+    });
+    const local = !this.engine.isRemoteActive();
+    const policy = lanePolicy({
+      profile: this.governorProfile,
+      pressure: this.lastPressure,
+      configuredParallel: this.config.llmLane?.parallel ?? 1,
+      radar: local && this.features.insights,
+      totalBytes: this.totalMemory(),
+    });
+    return {
+      profile: this.governorProfile,
+      pressure: this.lastPressure,
+      policy,
+      model: pick.model,
+      downgraded: pick.downgraded,
+      downgradeReason: pick.reason,
+      fastPathHits: this.fastPathHits,
+      maxTranslateQueue: policy.maxTranslateQueue,
+    };
+  }
+
+  /** Aplica o perfil de consumo local (eco | auto | turbo) e persiste nas preferencias. */
+  setGovernorProfile(rawProfile) {
+    const profile = normalizeGovernorProfile(rawProfile, '');
+    if (!profile) throw new HttpError(400, msg(this.locale, 'governorProfileInvalid'));
+    this.governorProfile = profile;
+    this.preferences.set('governorProfile', profile);
+    this.syncGovernorInsights();
+    this.syncLane();
+    this.sendStatus();
+    return { governor: this.governorSnapshot() };
+  }
+
+  syncGovernorInsights() {
+    const gov = this.governorSnapshot();
+    const useLightCue = this.lightMode || gov.downgraded;
+    const baseInterval = this.config.insights.intervalMs;
+    const baseSegments = this.config.insights.minSegments;
+    const intervalMs = Math.max(baseInterval, gov.policy.radarIntervalMs);
+    const minSegments = Math.max(baseSegments, gov.policy.radarMinSegments);
+    this.insights.config = {
+      ...this.config.insights,
+      intervalMs,
+      minSegments,
+      ...(useLightCue ? { localDecisionCue: true } : {}),
+    };
+  }
+
+  /** Descarrega o modelo local da RAM imediatamente (1 clique), mantendo a pista armada. */
+  async unloadModel() {
+    if (this.session.currentAnswer !== null) throw new HttpError(409, msg(this.locale, 'unloadBusyError'), 'busy');
+    let unloaded = false;
+    if (this.lane) {
+      const outcome = this.lane.unloadNow?.() ?? { unloaded: false, busy: false };
+      if (outcome.busy) throw new HttpError(409, msg(this.locale, 'unloadBusyError'), 'busy');
+      unloaded = Boolean(outcome.unloaded);
+    } else if (this.trustedLocal) {
+      unloaded = await this.unloadSharedOllama();
+    }
+    this.sendStatus();
+    return { unloaded, modelState: this.lane?.state ?? 'idle', governor: this.governorSnapshot() };
+  }
+
+  async unloadSharedOllama() {
+    const base = (this.config.copilot.baseUrl || PRESETS.ollama.baseUrl).replace(/\/$/, '');
+    try {
+      const url = this.policy.assert('llm', `${base}/chat/completions`);
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: this.localModel(), messages: [{ role: 'user', content: 'ok' }], max_tokens: 1, keep_alive: 0 }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(3000),
+      });
+      await res.body?.cancel?.();
+      return res.ok;
+    } catch { return false; }
+  }
+
+  async refreshPressure({ force = false } = {}) {
+    const now = Date.now();
+    if (!force && now - this.pressureCheckedAt < 30_000) return this.lastPressure;
+    this.pressureCheckedAt = now;
+    try {
+      const level = await this.memoryPressure();
+      const prev = this.lastPressure.level;
+      this.lastPressure = evaluatePressure({ memoryPressure: level, totalBytes: this.totalMemory() });
+      if (this.lastPressure.level !== prev && this.session.capturing) {
+        this.syncGovernorInsights();
+        this.syncLane();
+        this.sendStatus();
+      }
+    } catch { /* sem leitura de pressao mantem o estado anterior */ }
+    return this.lastPressure;
   }
 
   /** Alinha a pista ao que esta ligado: Radar, Responder sozinho e Conduzir seguram o modelo carregado. */
@@ -512,7 +647,9 @@ class MeetingRuntime extends EventEmitter {
     const { insights, autoAnswer, steering } = this.features;
     const local = !this.engine.isRemoteActive();
     const pinned = local && (insights || autoAnswer || steering);
-    this.lane.configure?.({ model: this.localModel(), parallel: laneSlots({ radar: local && insights, configured: this.config.llmLane?.parallel ?? 1 }) });
+    const gov = this.governorSnapshot();
+    const parallel = local ? gov.policy.parallel : 1;
+    this.lane.configure?.({ model: this.localModel(), parallel, idleMs: gov.policy.idleMs, keepAlive: gov.policy.keepAlive });
     this.lane.setPinned?.(pinned);
     if (pinned) this.lane.prewarm?.();
   }
@@ -549,12 +686,14 @@ class MeetingRuntime extends EventEmitter {
     if (enabled && !this.lightInstalled()) throw new HttpError(409, msg(this.locale, 'lightModeMissing', LIGHT_MODEL));
     this.lightMode = enabled;
     // O llama precisa do filtro de linguagem de decisao; o gemma perde acerto com ele (config.js).
-    this.insights.config = { ...this.config.insights, ...(enabled ? { localDecisionCue: true } : {}) };
+    this.syncGovernorInsights();
   }
 
-  /** Interruptores da sessão (Responder sozinho, Radar, Contexto, Conduzir, Modo): só em memória. */
-  setFeatures({ autoAnswer, insights, liveContext, steering, mode, lightMode } = {}) {
+  /** Interruptores da sessão (Responder sozinho, Radar, Contexto, Conduzir, Tradução ao vivo, Modo): só em memória. */
+  setFeatures({ autoAnswer, insights, liveContext, steering, mode, lightMode, liveTranslate, translateLang } = {}) {
     if (typeof lightMode === 'boolean') this.setLightMode(lightMode);
+    if (typeof liveTranslate === 'boolean') this.liveTranslate = liveTranslate;
+    if (typeof translateLang === 'string') this.translateLang = normalizeTranslationLang(translateLang, this.translateLang);
     if (typeof liveContext === 'boolean') {
       this.features.liveContext = liveContext;
       if (!liveContext) this.liveContext.forget();
@@ -584,7 +723,7 @@ class MeetingRuntime extends EventEmitter {
     }
     this.syncLane();
     this.sendStatus();
-    return { features: { ...this.features, lightMode: this.lightMode }, mode: this.context.mode };
+    return { features: { ...this.features, lightMode: this.lightMode }, mode: this.context.mode, liveTranslate: this.liveTranslate, translateLang: this.translateLang };
   }
 
   send(event, data) { this.emit('event', event, data); }
@@ -614,8 +753,10 @@ class MeetingRuntime extends EventEmitter {
       visualCount: this.visuals.items.length,
       startedAt: this.session.transcript[0]?.at ?? null,
       sessionEpoch: this.session.epoch,
+      starredCount: this.session.transcript.reduce((acc, item) => acc + (item.starred ? 1 : 0), 0),
+      governor: this.governorSnapshot(),
       config: { provider: cfg.copilot.provider, model: this.localModel() || 'não definido', lightMode: this.lightMode, modelState: this.lane?.state ?? null,
-        effort: cfg.copilot.effort, fast: cfg.copilot.fast, language: this.asrLanguage(), insights: this.features.insights, autoAnswer: this.features.autoAnswer, liveContext: this.features.liveContext, steering: this.features.steering, mode: this.context.mode,
+        effort: cfg.copilot.effort, fast: cfg.copilot.fast, language: this.asrLanguage(), insights: this.features.insights, autoAnswer: this.features.autoAnswer, liveContext: this.features.liveContext, steering: this.features.steering, liveTranslate: this.liveTranslate, translateLang: this.translateLang, mode: this.context.mode,
         captureSystem: cfg.capture.system, captureMic: cfg.capture.mic } };
   }
 
@@ -1104,6 +1245,7 @@ class MeetingRuntime extends EventEmitter {
     this.steering.reset();
     this.attachments.reset();
     this.visuals.reset();
+    this.translator.reset();
     this.context.reset();
     if (preconfigured) this.context.update(preconfigured);
     this.backlog = backlog;
@@ -1161,6 +1303,7 @@ class MeetingRuntime extends EventEmitter {
       this.pumpBacklog();
       // So arma: o modelo carrega no primeiro uso de IA. Quem so transcreve nao paga a memoria dele.
       this.memoryWarned = false;
+      this.syncGovernorInsights();
       this.lane?.arm?.();
       this.syncLane();
       this.startPartials();
@@ -1261,6 +1404,7 @@ class MeetingRuntime extends EventEmitter {
     this.steering.stop();
     clearTimeout(this.session.pendingAuto);
     this.features = this.defaultFeatures();
+    this.liveTranslate = false;
     this.liveContext.reset();
     this.chunkers = null; // Never flush a segment into the next meeting.
     if (handover) this.drafts.reset();
@@ -1279,6 +1423,7 @@ class MeetingRuntime extends EventEmitter {
       this.steering.reset();
       this.attachments.reset();
       this.visuals.reset();
+      this.translator.reset();
       this.context.reset();
       this.liveContext.forget();
       this.send('reset', { sessionId: this.session.id });
@@ -1368,6 +1513,7 @@ class MeetingRuntime extends EventEmitter {
     else {
       this.archive.remove(id);
       this.summary.remove(id);
+      this.translator.cache?.clear?.();
       this.sendStatus();
     }
     return { archive: this.archive.list() };
@@ -1459,16 +1605,76 @@ class MeetingRuntime extends EventEmitter {
     }, cfg.autoAnswerDebounceMs);
   }
 
+  /** Destaca (★) ou remove destaque de uma fala da reuniao atual (so em RAM). */
+  toggleTranscriptStar(id, starred) {
+    const result = this.session.toggleStar(id, starred);
+    if (!result) throw new HttpError(404, msg(this.locale, 'starNotFoundError'));
+    return result;
+  }
+
+  /** Gera follow-up instantaneo (0 ms) para WhatsApp/Slack ou E-mail em PT-BR/EN/ES. */
+  clientFollowup({ channel = 'whatsapp', lang, id } = {}) {
+    const targetId = id || this.session.id;
+    const isCurrent = targetId === this.session.id;
+    const archived = !isCurrent ? this.archive.get(targetId) : null;
+    if (!isCurrent && !archived) throw new HttpError(404, 'Reunião não encontrada.');
+    const transcript = isCurrent ? this.session.transcript : (archived.transcript ?? []);
+    const state = isCurrent ? this.insights.state : (archived.inputs?.state ?? {});
+    const summary = this.summary.minutesView(targetId);
+    const context = isCurrent ? this.context.snapshot() : null;
+    return buildClientFollowup({ channel, lang: lang || this.locale, transcript, state, summary, context });
+  }
+
+  /** Traducao hibrida local-first (Apple Neural Engine -> Ollama local leve, 0 vazamento). */
+  async translateText({ text = '', targetLang, sourceLang = 'auto', segmentId = '' } = {}) {
+    const epoch = this.session.epoch;
+    const sessionId = this.session.id;
+    const entry = segmentId ? this.session.transcript.find(item => item.id === segmentId) : null;
+    const sourceText = String(text || entry?.text || '').trim();
+    if (!sourceText) throw new HttpError(400, msg(this.locale, 'translateEmptyError'));
+    const result = await this.translator.translate({
+      text: sourceText,
+      targetLang,
+      sourceLang,
+      signal: this.session.controller.signal,
+    });
+    if (entry && epoch === this.session.epoch && sessionId === this.session.id && result.text && result.engine !== 'same_language') {
+      this.send('transcript:translation', { sessionId, id: entry.id, ...result });
+    }
+    return result;
+  }
+
+  queueLiveTranslation(entry) {
+    const canApple = Boolean(this.config.extract?.binary);
+    const canLocal = this.trustedLocal && !/cloud/i.test(this.localModel());
+    if (!canApple && !canLocal) return;
+    const epoch = this.session.epoch;
+    const sessionId = this.session.id;
+    this.translator.enqueueLive({
+      id: entry.id,
+      text: entry.text,
+      targetLang: this.translateLang,
+      isBusy: () => this.session.currentAnswer !== null,
+      signal: this.session.controller.signal,
+      onResult: data => {
+        if (epoch === this.session.epoch && sessionId === this.session.id) {
+          this.send('transcript:translation', { sessionId, ...data });
+        }
+      },
+    });
+  }
+
   async ask(input, options = {}) {
     const raw = typeof input === 'string' ? input : String(input?.question ?? '');
     const opts = typeof input === 'object' && input !== null ? input : options;
     const selection = this.resolveSelection(opts.selectedIds, opts.selectedText);
-    const action = ['answer', 'insight', 'rebut', 'summarize', 'custom'].includes(opts.action) ? opts.action : 'answer';
+    const action = ['answer', 'client_reply', 'insight', 'rebut', 'summarize', 'custom'].includes(opts.action) ? opts.action : 'answer';
     const lastRemote = [...this.session.transcript].reverse().find(entry => entry.speaker === 'remote');
     const defaults = {
       insight: msg(this.locale, 'defaultAskInsight'),
       rebut: msg(this.locale, 'defaultAskRebut'),
       summarize: msg(this.locale, 'defaultAskSummarize'),
+      client_reply: msg(this.locale, 'defaultAskClientReply'),
     };
     const question = raw.trim() || selection?.text?.split('\n')[0]?.slice(0, 240) || defaults[action] || lastRemote?.text;
     if (!question) throw new HttpError(400, msg(this.locale, 'askEmptyError'));
@@ -1524,26 +1730,41 @@ class MeetingRuntime extends EventEmitter {
         selectionPreview: selection?.text?.slice(0, 180) ?? null, preview: previewSnippets(snippets) });
       const attachCtx = this.attachments.contextItems(attachmentIds.length ? attachmentIds : null, { remote: useRemote });
       const extractiveOnly = action === 'answer' && !useRemote && !selection?.text && attachmentIds.length === 0;
+      const budget = taskBudget(action, { profile: this.governorProfile, pressure: this.lastPressure });
+      const providerOptions = useRemote ? { maxTokens: budget.maxTokens } : { maxTokens: budget.maxTokens, ollamaOptions: budget.ollamaOptions };
       let result;
-      if (extractiveOnly) {
-        result = await abortable(this.copilot.answer({ question, transcript: this.session.transcript, snippets, engine: 'local' },
+      const fast = extractiveOnly
+        ? shouldUseExtractiveFastPath({ profile: this.governorProfile, action, question, snippets, selection, attachments: attachCtx, useRemote })
+        : { hit: false, answer: null };
+      if (fast.hit) {
+        this.fastPathHits += 1;
+        result = fast.answer;
+        if (active()) this.send('answer:delta', { id, delta: result.text });
+      } else if (extractiveOnly) {
+        result = await abortable(this.copilot.answer({ question, transcript: this.session.transcript, snippets, engine: 'local', providerOptions },
           delta => { if (active()) this.send('answer:delta', { id, delta }); }, signal), signal);
       } else {
         const images = !useRemote && this.config.extract?.localVision && attachmentIds.length
           ? this.attachments.imagePayloads(attachmentIds) : [];
+        const intent = action === 'client_reply' ? classifyUtterance(selection?.text || question).intent : null;
         result = await abortable(this.copilot.askAction({
           question, action: action === 'answer' ? 'custom' : action, transcript: this.session.transcript,
-          snippets, context: this.promptContext(), selection, attachments: attachCtx, images, engine: useRemote ? engine : 'local',
+          snippets, context: this.promptContext(), selection, attachments: attachCtx, images,
+          engine: useRemote ? engine : 'local', intent, providerOptions,
         }, delta => { if (active()) this.send('answer:delta', { id, delta }); }, signal), signal);
       }
       if (!active()) return;
       if (restricted) result = { ...result, fallbackReason: 'confidential_source' };
       const resolvedEngine = result.engine ?? (useRemote ? 'deepseek' : 'local');
       this.session.recordAnswer({ id, question, action, text: result.text, sources: result.sources, coverage: result.coverage,
-        engine: resolvedEngine, fallbackReason: result.fallbackReason ?? null, segmentId, segmentAt, at: Date.now() });
+        engine: resolvedEngine, fallbackReason: result.fallbackReason ?? null, segmentId, segmentAt, at: Date.now(),
+        ...(result.intent ? { intent: result.intent } : {}), ...(result.fastPath ? { fastPath: true } : {}) });
       this.send('answer:end', { id, action, sources: result.sources, evidence: result.evidence, coverage: result.coverage,
-        usage: result.usage, engine: resolvedEngine, ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}),
+        usage: result.usage, engine: resolvedEngine, ...(result.intent ? { intent: result.intent } : {}),
+        ...(result.fastPath ? { fastPath: true } : {}),
+        ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}),
         ...(result.degraded ? { degraded: result.degraded } : {}) });
+      void this.refreshPressure();
     } catch (error) {
       if (started && epoch === this.session.epoch) this.send('answer:end', { id, aborted: true, reason: answerFailureReason(error, signal) });
     } finally {

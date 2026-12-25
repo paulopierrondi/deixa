@@ -60,7 +60,7 @@ export function createProvider(config, { policy = new EgressPolicy(), fetchImpl 
   return {
     get label() { return `${config.provider}:${currentModel() || 'modelo não definido'}`; },
     apiKeyEnv: resolved.apiKeyEnv ?? null,
-    async stream(prompt, delta, signal) { return withClient(signal, active => active.stream(prompt, delta, signal)); },
+    async stream(prompt, delta, signal, options) { return withClient(signal, active => active.stream(prompt, delta, signal, options)); },
     async complete(prompt, options) { return withClient(options?.signal, active => active.complete(prompt, options)); },
   };
 }

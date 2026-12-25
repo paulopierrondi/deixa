@@ -5,6 +5,7 @@ import {
 import {
   EN_SNIPPETS, formatEngineButtonUi, formatEngineTagUi, formatReadinessUi, formatSearchCountUi, formatSelectionChipUi, formatSignalLabelUi, formatVisualMoreUi, normalizeUiLocale,
 } from './i18n.js';
+import { formatStarredFilterLabel } from './client-ui.js';
 
 const scrollBehavior = () => (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
@@ -110,28 +111,45 @@ function makeGhostBtn(label, title, onClick, ariaLabel) {
   return btn;
 }
 
+const LINE_TOOLS_PT = {
+  star: ['☆', 'Destacar este momento (★ · ⌘⇧M)'],
+  copy: ['Copiar', 'Copiar esta fala'],
+  client_reply: ['Cliente', 'Montar resposta assertiva para o cliente'],
+  insight: ['Insight', 'Gerar insight rápido sobre esta fala'],
+  answer: ['Responder', 'Responder a esta fala agora'],
+  rebut: ['Rebater', 'Rebater este ponto ou objeção'],
+  translate: ['Traduzir', 'Traduzir esta fala localmente'],
+  visual: ['Diagrama', 'Desenhar um diagrama deste ponto'],
+};
+
+const LINE_TOOLS_EN = {
+  star: ['☆', 'Highlight this moment (★ · ⌘⇧M)'],
+  copy: [EN_SNIPPETS.copyLine, 'Copy this turn'],
+  client_reply: ['Client', 'Craft an assertive reply for the client'],
+  insight: ['Insight', 'Quick insight on this turn'],
+  answer: [EN_SNIPPETS.answer, 'Answer this turn now'],
+  rebut: [EN_SNIPPETS.rebut, 'Rebut this point or objection'],
+  translate: ['Translate', 'Translate this turn locally'],
+  visual: [EN_SNIPPETS.diagram, 'Draw a diagram for this point'],
+};
+
 function lineToolsLabels(locale) {
-  const en = normalizeUiLocale(locale) === 'en';
-  return {
-    copy: [en ? EN_SNIPPETS.copyLine : 'Copiar', en ? 'Copy this turn' : 'Copiar esta fala'],
-    insight: ['Insight', en ? 'Quick insight on this turn' : 'Gerar insight rápido sobre esta fala'],
-    answer: [en ? EN_SNIPPETS.answer : 'Responder', en ? 'Answer this turn now' : 'Responder a esta fala agora'],
-    rebut: [en ? EN_SNIPPETS.rebut : 'Rebater', en ? 'Rebut this point or objection' : 'Rebater este ponto ou objeção'],
-    visual: [en ? EN_SNIPPETS.diagram : 'Diagrama', en ? 'Draw a diagram for this point' : 'Desenhar um diagrama deste ponto'],
-  };
+  return normalizeUiLocale(locale) === 'en' ? LINE_TOOLS_EN : LINE_TOOLS_PT;
 }
 
 function localizeLineTools(root, locale) {
   const labels = lineToolsLabels(locale);
   for (const btn of root.querySelectorAll('.line-tools button[data-line-act]')) {
-    const spec = labels[btn.dataset.lineAct];
+    const act = btn.dataset.lineAct;
+    if (act === 'star') continue;
+    const spec = labels[act];
     if (!spec) continue;
     btn.textContent = spec[0];
     btn.title = spec[1];
   }
 }
 
-function buildLineTools(entry, { runAction, copyAction, getLocale }) {
+function buildLineTools(entry, { runAction, copyAction, getLocale, getClientUi }) {
   const labels = lineToolsLabels(getLocale?.());
   const tools = document.createElement('span');
   tools.className = 'line-tools';
@@ -140,15 +158,24 @@ function buildLineTools(entry, { runAction, copyAction, getLocale }) {
     btn.dataset.lineAct = act;
     return btn;
   };
+  const starBtn = mk('star', () => getClientUi?.()?.toggleStarById(entry.id));
+  starBtn.classList.add('line-star');
+  starBtn.setAttribute('aria-pressed', String(Boolean(entry.starred)));
+  if (entry.starred) starBtn.textContent = '★';
   tools.append(
+    starBtn,
     mk('copy', (_e, btn) => copyAction(entry.text, btn, () => lineToolsLabels(getLocale?.()).copy[0])),
+    mk('client_reply', () => runAction('client_reply', { directIds: [entry.id] })),
     mk('insight', () => runAction('insight', { directIds: [entry.id] })),
     mk('answer', () => runAction('answer', { directIds: [entry.id] })),
   );
   if (entry.speaker === 'remote') {
     tools.append(mk('rebut', () => runAction('rebut', { directIds: [entry.id] })));
   }
-  tools.append(mk('visual', () => runAction('visual', { directIds: [entry.id], question: entry.text.slice(0, 240) })));
+  tools.append(
+    mk('translate', () => getClientUi?.()?.translateLine(entry.id)),
+    mk('visual', () => runAction('visual', { directIds: [entry.id], question: entry.text.slice(0, 240) })),
+  );
   return tools;
 }
 
@@ -627,7 +654,7 @@ function bindEngineAndSearchEvents(ctx) {
  * motor dual, Radar editável/calibrável, Conduzir, anexos, seleção no chat, visuais e busca ⌘K.
  */
 export function initDeixaFeatures(opts) {
-  const { post, bridge, notify, copyAction, elements, getState, openAgentWithSelection, setPanelView } = opts;
+  const { post, bridge, notify, copyAction, elements, getState, getClientUi, openAgentWithSelection, setPanelView } = opts;
   const refs = collectRefs();
   const ui = {
     selectedIds: new Set(), selectedAttachments: new Set(), lastSelectedId: null, attachedSelection: null,
@@ -676,7 +703,8 @@ export function initDeixaFeatures(opts) {
   };
 
   const applyFiltersToNode = (node) => {
-    const speakerOk = ui.speakerFilter === 'all' || node.dataset.speaker === ui.speakerFilter;
+    const speakerOk = ui.speakerFilter === 'all'
+      || (ui.speakerFilter === 'starred' ? node.dataset.starred === '1' : node.dataset.speaker === ui.speakerFilter);
     node.hidden = !(speakerOk && matchesSearch(node.textContent, ui.searchQuery));
   };
 
@@ -722,9 +750,11 @@ export function initDeixaFeatures(opts) {
       all: lines.length + ui.attachments.length,
       remote: lines.filter(n => n.dataset.speaker === 'remote').length,
       me: lines.filter(n => n.dataset.speaker === 'me').length,
+      starred: lines.filter(n => n.dataset.starred === '1').length,
       attachment: ui.attachments.length,
     };
     const labels = formatFilterCounts(counts, getState()?.locale);
+    labels.starred = formatStarredFilterLabel(counts.starred, getState()?.locale);
     for (const btn of refs.filterGroup.querySelectorAll('[data-filter]')) {
       const key = btn.dataset.filter;
       if (labels[key]) btn.textContent = labels[key];
@@ -935,6 +965,7 @@ export function initDeixaFeatures(opts) {
       await requestVisual({ prompt: opts.question || sel.selectedText || fallback, selection: sel });
       return;
     }
+    if (action === 'translate') { await getClientUi?.()?.translateSelection(sel); return; }
     if (action === 'steer') { await requestSteer(sel); return; }
     if (action === 'brief') { dispatchBriefAction(sel, opts); return; }
     try {
@@ -1110,7 +1141,8 @@ export function initDeixaFeatures(opts) {
       stamp.className = 'clock'; stamp.textContent = clock;
       line.querySelector('.who')?.append(' ', stamp);
     }
-    line.append(buildLineTools(entry, { runAction, copyAction, getLocale: () => getState()?.locale }));
+    line.append(buildLineTools(entry, { runAction, copyAction, getLocale: () => getState()?.locale, getClientUi }));
+    getClientUi?.()?.applyLineStar(line, entry.starred);
     line.addEventListener('mousedown', (event) => {
       if (event.shiftKey && !event.target.closest('button')) event.preventDefault();
     });
@@ -1169,6 +1201,8 @@ export function initDeixaFeatures(opts) {
       if (ui.selectedIds.delete(id)) renderSelectionChrome();
     },
     getAskSelection: () => resolveActionSelection(ui, {}),
+    getSelectedIds: () => [...ui.selectedIds],
+    triggerAction: (action, opts) => runAction(action, opts),
     clearAttachedSelection: () => { ui.attachedSelection = null; renderSelectionChrome(); },
     onStatus(state) {
       refs.toggleSteering.checked = Boolean(state?.config?.steering);

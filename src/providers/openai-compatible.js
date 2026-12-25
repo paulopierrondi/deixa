@@ -22,12 +22,13 @@ export class OpenAICompatibleProvider {
    * @param {{system: string, user: string}} prompt
    * @param {(delta: string) => void} onDelta
    * @param {AbortSignal} [signal]
+   * @param {{maxTokens?: number, temperature?: number, ollamaOptions?: {num_ctx?: number, num_thread?: number}}} [options]
    */
-  async stream(prompt, onDelta, signal) {
+  async stream(prompt, onDelta, signal, options = {}) {
     const response = await this.request({
       method: 'POST',
       headers: this.#headers(),
-      body: JSON.stringify(this.#body(prompt)),
+      body: JSON.stringify(this.#body(prompt, options)),
       signal,
     });
 
@@ -44,7 +45,7 @@ export class OpenAICompatibleProvider {
    * @param {{json?: boolean, maxTokens?: number, signal?: AbortSignal, timeoutMs?: number, temperature?: number, seed?: number}} [options]
    */
   async complete(prompt, options = {}) {
-    const body = this.#body(prompt);
+    const body = this.#body(prompt, options);
     delete body.stream;
     delete body.stream_options;
     body[this.config.tokenParam] = this.#tokenBudget(options.maxTokens);
@@ -77,7 +78,7 @@ export class OpenAICompatibleProvider {
     return boundedResponse(await this.fetchImpl(url, { ...options, redirect: 'error', signal: networkSignal(options.signal, timeoutMs) }));
   }
 
-  #body(prompt) {
+  #body(prompt, options = {}) {
     const userContent = prompt.images?.length
       ? [
         { type: 'text', text: prompt.user },
@@ -93,9 +94,21 @@ export class OpenAICompatibleProvider {
         { role: 'user', content: userContent },
       ],
     };
-    body[this.config.tokenParam] = this.#tokenBudget();
+    body[this.config.tokenParam] = this.#tokenBudget(options?.maxTokens);
+    if (Number.isFinite(options?.temperature)) body.temperature = options.temperature;
     if (this.config.reasoningEffort) body.reasoning_effort = this.config.reasoningEffort;
+    const ollamaOpts = this.#ollamaOptions(options?.ollamaOptions);
+    if (ollamaOpts) body.options = ollamaOpts;
     return body;
+  }
+
+  /** Opcoes de sizing por tarefa enviadas SOMENTE ao Ollama local (nunca a provedores remotos). */
+  #ollamaOptions(raw) {
+    if (this.config.provider !== 'ollama' || !raw || typeof raw !== 'object') return null;
+    const out = {};
+    if (Number.isSafeInteger(raw.num_ctx) && raw.num_ctx >= 512 && raw.num_ctx <= 32768) out.num_ctx = raw.num_ctx;
+    if (Number.isSafeInteger(raw.num_thread) && raw.num_thread >= 1 && raw.num_thread <= 64) out.num_thread = raw.num_thread;
+    return Object.keys(out).length ? out : null;
   }
 
   /** Modelos de raciocinio gastam parte do teto pensando; some a folga. */

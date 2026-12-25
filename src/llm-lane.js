@@ -31,9 +31,8 @@ export function laneEnvironment(config, base = process.env) {
     ...env,
     OLLAMA_HOST: HOST,
     OLLAMA_CONTEXT_LENGTH: String(config.contextLength ?? 8192),
-    // Cada pedido (Radar a cada ~25 s com fala) renova; se o app morrer sem parar a pista,
-    // o modelo sai da memoria sozinho em 30 min.
-    OLLAMA_KEEP_ALIVE: '30m',
+    // Cada pedido renova; se o app morrer sem parar a pista, o modelo sai da memoria sozinho.
+    OLLAMA_KEEP_ALIVE: String(config.keepAlive ?? '30m'),
     OLLAMA_MAX_LOADED_MODELS: '1',
     OLLAMA_NUM_PARALLEL: String(config.parallel ?? 1),
     // 0.2.10 (AGE-5437): flash attention + cache KV em 8 bits. A/B intercalado com gemma4 12B:
@@ -119,6 +118,7 @@ export class LlmLane {
     this.watch = null;
     this.exited = Promise.resolve();
     this.idleMs = idleMs;
+    this.keepAlive = config.keepAlive ?? '30m';
     this.now = now;
     this.wanted = { model, parallel: config.parallel ?? 1 };
     this.running = null;
@@ -140,12 +140,24 @@ export class LlmLane {
     this.pinned = pinned;
   }
 
-  /** Modelo e pedidos simultaneos desejados; vale na proxima carga, ou ja, se a pista estiver parada de pedidos. */
-  configure({ model = this.wanted.model, parallel = this.wanted.parallel } = {}) {
+  /** Modelo, vagas e timeout de ociosidade desejados; vale na proxima carga, ou ja, se a pista estiver parada. */
+  configure({ model = this.wanted.model, parallel = this.wanted.parallel, idleMs, keepAlive } = {}) {
     if (model !== this.wanted.model) this.failedAt = null; // A falha era do outro modelo.
+    if (Number.isFinite(idleMs) && idleMs > 0) this.idleMs = idleMs;
+    if (typeof keepAlive === 'string' && keepAlive.trim()) this.keepAlive = keepAlive.trim();
     this.wanted = { model, parallel };
     this.model = model;
     if (this.ready && this.#stale()) this.prewarm();
+  }
+
+  /** Descarrega o modelo da RAM sob demanda (1 clique) mantendo a pista armada para o proximo pedido. */
+  unloadNow() {
+    if (this.active > 0) return { unloaded: false, busy: true, state: this.state };
+    const hadModel = Boolean(this.ready || this.child || this.starting);
+    this.starting = null;
+    this.#shutdown();
+    this.onChange(this.state);
+    return { unloaded: hadModel, busy: false, state: this.state };
   }
 
   /** Uso proximo (campo de pergunta em foco, recurso ligado): comeca a carga sem ninguem esperar. */
@@ -260,7 +272,7 @@ export class LlmLane {
 
   async #spawnOwned(generation, target) {
     if (!this.exists(this.config.binary)) return false;
-    const child = this.spawnImpl(this.config.binary, ['serve'], { env: laneEnvironment({ ...this.config, parallel: target.parallel }), stdio: ['ignore', 'ignore', 'ignore'] });
+    const child = this.spawnImpl(this.config.binary, ['serve'], { env: laneEnvironment({ ...this.config, parallel: target.parallel, keepAlive: this.keepAlive }), stdio: ['ignore', 'ignore', 'ignore'] });
     this.child = child;
     this.exited = new Promise(resolve => { child.once('exit', resolve); child.once('error', resolve); });
     const gone = () => { if (this.child === child) { this.child = null; this.ready = false; } };

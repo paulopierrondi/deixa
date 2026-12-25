@@ -61,6 +61,11 @@ const BACKEND_MESSAGES = {
     defaultAskInsight: 'Insight tático sobre o ponto selecionado',
     defaultAskRebut: 'Como rebater / responder a esta objeção',
     defaultAskSummarize: 'Resumir o que foi alinhado até aqui',
+    defaultAskClientReply: 'Responder ao cliente de forma direta e assertiva',
+    governorProfileInvalid: 'Perfil de consumo inválido. Use eco, auto ou turbo.',
+    unloadBusyError: 'Há uma resposta em andamento. Aguarde concluir para liberar a memória.',
+    translateEmptyError: 'Informe um texto ou selecione uma fala para traduzir.',
+    starNotFoundError: 'Fala não encontrada na reunião atual.',
   },
   en: {
     declined: 'No basis: the retrieved notes do not answer this question.',
@@ -90,6 +95,11 @@ const BACKEND_MESSAGES = {
     defaultAskInsight: 'Tactical insight on the selected moment',
     defaultAskRebut: 'How to address or counter this objection',
     defaultAskSummarize: 'Summarize what has been aligned so far',
+    defaultAskClientReply: 'Craft a direct, assertive reply for the client',
+    governorProfileInvalid: 'Invalid resource profile. Use eco, auto, or turbo.',
+    unloadBusyError: 'An answer is currently streaming. Wait for it to finish before freeing memory.',
+    translateEmptyError: 'Provide text or select a spoken turn to translate.',
+    starNotFoundError: 'Transcript turn not found in the current session.',
   },
 };
 

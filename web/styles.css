@@ -869,6 +869,78 @@ footer {
 .review-line-unread { color: var(--warning); font-size: 12px; margin-left: auto; }
 .review-line-text { margin: 0; font-size: 14px; line-height: 1.45; color: var(--text); word-break: break-word; }
 
+/* v0.8.0 (AGE-5799): Eco Governor, respostas para cliente, destaques ★ e traduções locais */
+#lane-unload.is-loaded { border-color: var(--accent); color: var(--accent); }
+.switch-compact { font-size: 12px; padding: 2px 6px; }
+.translate-select { min-width: 72px; font-size: 12px; }
+.line.is-starred {
+  border-left: 3px solid var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, var(--panel));
+}
+.line-star[aria-pressed="true"] { border-color: var(--warning); color: var(--warning); font-weight: 600; }
+.line-translation {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border-left: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel-soft));
+  font-size: 12px;
+  line-height: 1.45;
+}
+.line-translation-meta { color: var(--muted); font-size: 12px; font-weight: 600; }
+.line-translation-text { color: var(--text); font-size: 14px; line-height: 1.45; word-break: break-word; }
+.preset-client {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.answer-translate-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0 2px;
+}
+.answer-translation {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 1 auto;
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  background: var(--panel-soft);
+}
+.answer-translation-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.answer-translation-body { white-space: pre-wrap; font-size: 14px; line-height: 1.5; color: var(--text); word-break: break-word; }
+.review-followup {
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-soft);
+}
+.review-followup-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.review-followup-preview {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
 @media (max-width: 1200px) {
   /* A resposta é o que ele lê em voo: ganha mais altura que o radar. */
   main { grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); grid-template-rows: minmax(0, 7fr) minmax(0, 4fr); }

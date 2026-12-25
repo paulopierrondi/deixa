@@ -140,14 +140,26 @@ export class MeetingSession extends EventEmitter {
       return;
     }
     if (verdict.retract.length) this.retract(verdict.retract);
-    this.transcript.push(entry);
-    this.transcriptChars += entry.text.length;
+    const stored = { ...entry, starred: Boolean(entry.starred) };
+    this.transcript.push(stored);
+    this.transcriptChars += stored.text.length;
     while (this.transcript.length > this.limits.maxTranscriptEntries || this.transcriptChars > this.limits.maxTranscriptChars) {
       this.transcriptChars -= this.transcript.shift().text.length;
       this.stats.prunedEntries += 1;
     }
     this.stats.segments += 1;
-    this.emit('transcript', entry);
+    this.emit('transcript', stored);
+  }
+
+  /** Destaca ou desmarca um momento importante da reuniao (★) estritamente em RAM. */
+  toggleStar(id, forced) {
+    const entry = this.transcript.find(item => item.id === id);
+    if (!entry) return null;
+    entry.starred = typeof forced === 'boolean' ? forced : !entry.starred;
+    const starredCount = this.transcript.reduce((acc, item) => acc + (item.starred ? 1 : 0), 0);
+    const payload = { sessionId: this.id, id: entry.id, starred: entry.starred, starredCount };
+    this.emit('transcript:star', payload);
+    return payload;
   }
 
   retract(ids) {

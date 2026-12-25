@@ -83,16 +83,17 @@ export class DualEngineProvider {
 
   async stream(prompt, onDelta, signal, meta = {}) {
     const plan = this.#route(prompt, meta);
-    if (plan.target === 'local') return this.#runLocalStream(plan, onDelta, signal);
+    if (plan.target === 'local') return this.#runLocalStream(plan, onDelta, signal, meta.providerOptions);
     let emitted = false;
     try {
-      const result = await this.remote.stream(plan.prompt, delta => { emitted = true; onDelta(delta); }, signal);
+      const remoteOptions = stripLocalOptions(meta.providerOptions);
+      const result = await this.remote.stream(plan.prompt, delta => { emitted = true; onDelta(delta); }, signal, remoteOptions);
       this.#recordUsage('deepseek', result.usage);
       return { ...result, engine: 'deepseek', redacted: plan.redacted };
     } catch (error) {
       if (isCallerAbort(error, signal) || emitted) throw error;
       this.#markRemoteDown(error);
-      return this.#runLocalStream({ prompt, fallbackReason: 'remote_error' }, onDelta, signal);
+      return this.#runLocalStream({ prompt, fallbackReason: 'remote_error' }, onDelta, signal, meta.providerOptions);
     }
   }
 
@@ -100,7 +101,7 @@ export class DualEngineProvider {
     const plan = this.#route(prompt, meta);
     if (plan.target === 'local') return this.#runLocalComplete(plan, options);
     try {
-      const result = await this.remote.complete(plan.prompt, options);
+      const result = await this.remote.complete(plan.prompt, stripLocalOptions(options));
       this.#recordUsage('deepseek', result.usage);
       return { ...result, engine: 'deepseek', redacted: plan.redacted };
     } catch (error) {
@@ -127,8 +128,8 @@ export class DualEngineProvider {
     return { target: 'deepseek', prompt: checked.prompt, fallbackReason: null, redacted: checked.redacted };
   }
 
-  async #runLocalStream(plan, onDelta, signal) {
-    const result = await this.local.stream(plan.prompt, onDelta, signal);
+  async #runLocalStream(plan, onDelta, signal, providerOptions) {
+    const result = await this.local.stream(plan.prompt, onDelta, signal, providerOptions);
     this.#recordUsage('local', result.usage);
     return { ...result, engine: 'local', ...(plan.fallbackReason ? { fallbackReason: plan.fallbackReason } : {}) };
   }
@@ -157,6 +158,12 @@ export class DualEngineProvider {
       this.stats.cacheReadTokens += read;
     }
   }
+}
+
+function stripLocalOptions(options) {
+  if (!options || typeof options !== 'object' || !('ollamaOptions' in options)) return options;
+  const { ollamaOptions: _drop, ...rest } = options;
+  return rest;
 }
 
 function emptyCacheStats() {

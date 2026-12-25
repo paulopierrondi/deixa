@@ -35,6 +35,12 @@
             <option value="cliente">Cliente</option>
             <option value="estudo">Estudo</option>
           </select>
+          <select id="governor-profile" class="mode-select" aria-label="Perfil de consumo do Mac" title="Controla uso de RAM, CPU e descarga do modelo local">
+            <option value="auto">Auto</option>
+            <option value="eco">Eco</option>
+            <option value="turbo">Turbo</option>
+          </select>
+          <button id="lane-unload" type="button" class="ghost" title="Descarrega o modelo local da RAM imediatamente sem encerrar a reunião">Liberar RAM</button>
           <button id="locale-toggle" type="button" class="ghost" title="Alternar idioma (Português / English)" aria-label="Alternar idioma para inglês">EN</button>
         </div>
         <div class="switches" role="group" aria-label="Recursos desta reunião">
@@ -87,8 +93,17 @@
             <button type="button" class="ghost" data-filter="all" aria-pressed="true">Todos</button>
             <button type="button" class="ghost" data-filter="remote" aria-pressed="false">Eles</button>
             <button type="button" class="ghost" data-filter="me" aria-pressed="false">Eu</button>
+            <button type="button" class="ghost" data-filter="starred" aria-pressed="false">★ Destacadas</button>
             <button type="button" class="ghost" data-filter="attachment" aria-pressed="false">Anexos</button>
           </div>
+          <label class="switch switch-compact" title="Traduz novas falas automaticamente no seu Mac (começa desligado)">
+            <input type="checkbox" id="toggle-live-translate" role="switch" /><span>Traduzir falas</span>
+          </label>
+          <select id="translate-lang" class="mode-select translate-select" aria-label="Idioma da tradução" title="Idioma alvo para tradução local">
+            <option value="pt-BR">→ PT</option>
+            <option value="en">→ EN</option>
+            <option value="es">→ ES</option>
+          </select>
           <button id="attach-open" type="button" class="ghost" title="Anexar print ou arquivo à conversa (ou cole com ⌘V / arraste)">+ Anexar</button>
           <input id="attach-file" type="file" accept=".png,.jpg,.jpeg,.webp,.pdf,.md,.txt,.csv,.json" multiple hidden />
         </div>
@@ -125,9 +140,11 @@
         <div id="selection-bar" class="selection-bar" role="toolbar" aria-label="Ações sobre a seleção" hidden>
           <span id="selection-count" class="meta"></span>
           <div class="selection-actions">
+            <button type="button" class="ghost" data-sel-action="client_reply">Cliente</button>
             <button type="button" class="ghost" data-sel-action="insight">Insight</button>
             <button type="button" class="ghost" data-sel-action="answer">Responder</button>
             <button type="button" class="ghost" data-sel-action="rebut">Rebater</button>
+            <button type="button" class="ghost" data-sel-action="translate">Traduzir</button>
             <button type="button" class="ghost" data-sel-action="visual">Diagrama</button>
             <button type="button" class="ghost" data-sel-action="brief">Cartão</button>
             <button type="button" class="ghost" data-sel-action="ask-custom">Pedir…</button>
@@ -142,6 +159,7 @@
           <h2>Resposta</h2>
           <span class="head-tools">
             <button id="answer-stop" type="button" class="ghost stop-btn" title="Interromper a resposta em andamento" hidden>Parar</button>
+            <button id="copy-client-answer" type="button" class="ghost" title="Copia pronto para enviar ao cliente (sem citações internas nem alertas)">p/ cliente</button>
             <button id="copy-answer" type="button" class="ghost" title="Copia só o texto da resposta, sem selo nem rótulo">copiar</button>
             <a id="export-answers" class="ghost" href="/api/respostas" download title="Baixa só as respostas em Markdown" aria-label="Exportar respostas em Markdown">exportar</a>
           </span>
@@ -149,6 +167,13 @@
         <div id="answer-meta" class="meta answer-meta"></div>
         <div id="visuals-rail" class="visuals-rail" aria-label="Diagramas gerados" hidden></div>
         <article id="answer" class="answer" aria-label="Texto da resposta" tabindex="0"></article>
+        <div id="answer-translate-bar" class="answer-translate-bar" hidden>
+          <span id="answer-translate-label" class="meta">Traduzir resposta:</span>
+          <button type="button" class="ghost" data-ans-lang="pt-BR">→ PT</button>
+          <button type="button" class="ghost" data-ans-lang="en">→ EN</button>
+          <button type="button" class="ghost" data-ans-lang="es">→ ES</button>
+        </div>
+        <div id="answer-translation" class="answer-translation" hidden></div>
         <div id="kb-empty" class="kb-empty" hidden>
           <strong id="kb-empty-title"></strong>
           <span id="kb-empty-text"></span>
@@ -158,6 +183,7 @@
           </div>
         </div>
         <div id="ask-presets" class="presets" role="group" aria-label="Ações rápidas">
+          <button type="button" class="ghost preset-client" data-preset="client_reply" title="Montar resposta rápida e assertiva para o cliente (⌘⇧C)">Resposta cliente</button>
           <button type="button" class="ghost" data-preset="steer" title="Sugerir o próximo movimento ou pergunta cirúrgica">O que perguntar</button>
           <button type="button" class="ghost" data-preset="insight" title="Gerar insight tático do momento ou da seleção">Insight agora</button>
           <button type="button" class="ghost" data-preset="visual" title="Criar um diagrama ou quadro executivo rápido para mostrar na call">Diagrama</button>
@@ -357,8 +383,10 @@
     </dialog>
 
     <div id="selection-popover" class="selection-popover" role="toolbar" aria-label="Ações para o texto selecionado" hidden>
+      <button type="button" class="ghost" data-pop-action="client_reply">Cliente</button>
       <button type="button" class="ghost" data-pop-action="insight">Insight</button>
       <button type="button" class="ghost" data-pop-action="answer">Responder</button>
+      <button type="button" class="ghost" data-pop-action="translate">Traduzir</button>
       <button type="button" class="ghost" data-pop-action="steer">Conduzir</button>
       <button type="button" class="ghost" data-pop-action="visual">Diagrama</button>
       <button type="button" class="ghost" data-pop-action="ask-custom">Perguntar…</button>
@@ -418,6 +446,8 @@
         <section class="shortcut-group">
           <h3 data-sc="g1">Chamada e copiloto</h3>
           <div class="shortcut-row"><span data-sc="ask">Responder à última fala (ou enviar pergunta)</span><span class="shortcut-keys"><kbd>⌘</kbd><kbd>↵</kbd></span></div>
+          <div class="shortcut-row"><span data-sc="client-reply">Montar resposta rápida e assertiva para o cliente</span><span class="shortcut-keys"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>C</kbd></span></div>
+          <div class="shortcut-row"><span data-sc="star-moment">Destacar momento importante na transcrição (★)</span><span class="shortcut-keys"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>M</kbd></span></div>
           <div class="shortcut-row"><span data-sc="focus-ask">Ir direto para o campo de pergunta</span><span class="shortcut-keys"><kbd>/</kbd></span></div>
           <div class="shortcut-row"><span data-sc="esc">Limpar seleção ou fechar busca / janela</span><span class="shortcut-keys"><kbd>Esc</kbd></span></div>
           <div class="shortcut-row"><span data-sc="help">Abrir este guia de atalhos</span><span class="shortcut-keys"><kbd>?</kbd></span></div>

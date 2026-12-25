@@ -191,7 +191,7 @@ export function formatElapsedTimer(startedAt, now = Date.now()) {
 /** Conta quantos recursos opcionais da sessão estão ligados para resumir no botão Ajustes. */
 export function activeSwitchesCount(state) {
   const view = featureView(state);
-  return [view.autoAnswer, view.insights, view.liveContext, view.steering, view.lightMode].filter(Boolean).length;
+  return [view.autoAnswer, view.insights, view.liveContext, view.steering, view.lightMode, Boolean(state?.config?.liveTranslate)].filter(Boolean).length;
 }
 
 const TEXT_FIELD = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]),textarea,select,[contenteditable]';
@@ -792,7 +792,7 @@ export function engineTagLabel(engine, fallbackReason) {
 }
 
 export function actionTagLabel(action) {
-  const map = { insight: 'Insight', rebut: 'Objeção', summarize: 'Resumo', custom: 'Pedido', answer: 'Resposta' };
+  const map = { client_reply: 'Cliente', insight: 'Insight', rebut: 'Objeção', summarize: 'Resumo', custom: 'Pedido', answer: 'Resposta' };
   return map[action] ?? 'Resposta';
 }
 

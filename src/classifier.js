@@ -4,9 +4,16 @@ const normalize = text => String(text ?? '').trim().toLowerCase().normalize('NFD
 
 const LOGISTICS = /\b(essa|esta|dessa|desta) (call|reuniao)\b|\b(outra call|marcar|remarcar|convite|microfone|camera|compartilhar tela|me ouvindo|estao me ouvindo|bom dia|boa tarde|boa noite|ate amanha)\b/;
 
-const OBJECTION = /\b(acima do budget|sem budget|muito caro|caro demais|a conta nao fecha|nao fecha a conta|vai contra a politica|com receio|meu medo|minha preocupacao|ta no limite|pode travar|ja tentamos|nao deu certo|muito complexo|sem equipe|sem braco|nao temos tempo|risco alto|preocupa|dificil aprovar|nao vejo valor|nao faz sentido|vai atrasar|too expensive|out of budget|already tried|concern|worried about|risk of)\b/;
+const OBJECTION = /\b(acima do budget|sem budget|muito caro|caro demais|a conta nao fecha|nao fecha a conta|vai contra a politica|com receio|meu medo|minha preocupacao|ta no limite|pode travar|ja tentamos|nao deu certo|muito complexo|sem equipe|sem braco|nao temos tempo|risco alto|preocupa|dificil aprovar|nao vejo valor|nao faz sentido|vai atrasar|too expensive|out of budget|already tried|concern|worried about|risk of|muy caro|sin presupuesto|preocupacion)\b/;
 
 const CLAIM = /\b(hoje a gente (usa|controla|faz|roda)|hoje roda no|controla numa planilha|na planilha|no legado|desde janeiro|desde o ano passado|tivemos \d+ chamados|nosso sla e|o concorrente|a ferramenta atual|atualmente custa|demora \d+ (dias|horas|semanas))\b/;
+
+const DOMAIN_RULES = [
+  ['pricing', /\b(preco|valor|valores|custo|custos|orcamento|proposta comercial|desconto|mensalidade|anuidade|licenca|plano|planos|investimento|tarifa|fee|pricing|price|cost|quote|discount|budget|license|precio|presupuesto|costo|descuento)\b/],
+  ['timeline', /\b(prazo|prazos|cronograma|data de entrega|quando fica pronto|quando entrega|em quantos dias|em quantas semanas|go[- ]?live|implantacao|onboarding|roadmap|deadline|timeline|eta|delivery date|how long|plazo|fecha de entrega)\b/],
+  ['security', /\b(lgpd|gdpr|soc\s?2|iso\s?27001|seguranca|privacidade|criptografia|dados sensiveis|confidencial|auditoria|compliance|on[- ]?prem|retencao|security|privacy|encryption|data residency|audit|seguridad|privacidad)\b/],
+  ['scope', /\b(escopo|inclui|esta incluso|integracao|integra com|api|sla|suporte|customizacao|migracao|limite|limites|capacidade|scope|included|integration|integrate|support|custom|migration|alcance|integracion)\b/],
+];
 
 const INSTRUCTIONS = {
   question: {
@@ -23,18 +30,28 @@ const INSTRUCTIONS = {
   },
 };
 
+function detectDomain(normalized) {
+  for (const [domain, pattern] of DOMAIN_RULES) {
+    if (pattern.test(normalized)) return domain;
+  }
+  return null;
+}
+
 /**
- * Classificador instantaneo (0 ms, sem custo de modelo) para diferenciar pergunta,
- * objecao e afirmacao em falas de reuniao PT-BR/EN.
+ * Classificador instantaneo (0 ms, sem custo de modelo) para diferenciar
+ * 6 intencoes de cliente (pricing, timeline, security, scope, objection, question/claim)
+ * em PT-BR/EN/ES, mantendo `kind` retrocompativel.
  */
 export function classifyUtterance(text) {
   const normalized = normalize(text);
   if (normalized.length < 8 || (LOGISTICS.test(normalized) && !normalized.includes('?'))) {
-    return { kind: 'none', ...INSTRUCTIONS.question };
+    return { kind: 'none', intent: 'none', domain: null, ...INSTRUCTIONS.question };
   }
-  if (OBJECTION.test(normalized)) return { kind: 'objection', ...INSTRUCTIONS.objection };
-  if (looksLikeQuestion(text)) return { kind: 'question', ...INSTRUCTIONS.question };
-  if (CLAIM.test(normalized)) return { kind: 'claim', ...INSTRUCTIONS.claim };
-  return { kind: 'none', ...INSTRUCTIONS.question };
+  const domain = detectDomain(normalized);
+  if (OBJECTION.test(normalized)) return { kind: 'objection', intent: 'objection', domain, ...INSTRUCTIONS.objection };
+  if (looksLikeQuestion(text)) return { kind: 'question', intent: domain ?? 'question', domain, ...INSTRUCTIONS.question };
+  if (CLAIM.test(normalized)) return { kind: 'claim', intent: domain ?? 'claim', domain, ...INSTRUCTIONS.claim };
+  if (domain) return { kind: 'claim', intent: domain, domain, ...INSTRUCTIONS.claim };
+  return { kind: 'none', intent: 'none', domain: null, ...INSTRUCTIONS.question };
 }
 

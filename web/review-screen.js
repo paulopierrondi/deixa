@@ -12,6 +12,7 @@ import {
   reviewCopy,
   summaryActionState,
 } from './review-ui.js';
+import { buildFollowupSection } from './client-ui.js';
 
 const CATEGORY_KEYS = [
   ['decisions', 'decisionsHeading'],
@@ -467,6 +468,8 @@ export function initReviewScreen(deps) {
     if (!hasAnyCategory && ['ready', 'partial'].includes(summary.state)) {
       nodes.push(el('p', 'placeholder review-empty', c.noItemsSummary));
     }
+
+    nodes.push(buildFollowupSection({ meetingId: detail.id, locale: locale(), post, copyText, bridge, notify }));
 
     const attestNode = renderAttestBar(detail, c);
     if (attestNode) nodes.push(attestNode);

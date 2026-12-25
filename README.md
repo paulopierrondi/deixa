@@ -28,20 +28,28 @@
 
 Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload your client conversations to third-party servers, and charge \$20–\$30/month for post-call summaries you only read after the meeting is already over.
 
-**Deixa flips the model:**
+**Deixa flips the model (2025–2026 competitive benchmark):**
 
-| Capability | Cloud Meeting Bots | **Deixa (Open Source)** |
-| --- | --- | --- |
-| Joins your call as a visible bot | Yes | **Never** (macOS ScreenCaptureKit + mic) |
-| Audio & transcript storage | Uploaded to vendor cloud | **RAM-only & ephemeral** (deleted when closed) |
-| Local transcription | Cloud API | **Whisper Large v3 Turbo** on Apple Silicon |
-| Confidential notes (`knowledge/confidencial/`) | Sent to SaaS | **Strictly local-only** (isolated index in code) |
-| Help *during* the call | Mostly post-call summaries | **Live grounded answers, Radar, Conduzir & SVG visuals** |
-| Mid-call screenshots & PDFs | Not supported | **Paste `⌘V` / drag-drop + offline Apple Vision OCR** |
-| Shareable diagrams mid-call | Not supported | **Pure-SVG diagrams + dedicated clean macOS window** |
-| Pricing | \$20–\$30 / user / month | **Free & MIT open source** |
+| Capability | Notion AI Meeting Notes | Crono | Plaud Desktop / Note | Granola / Hyprnote / Meetily | **Deixa v0.8.0 (MIT OSS)** |
+| --- | --- | --- | --- | --- | --- |
+| Bot-free native audio capture | Yes (system + mic) | Cloud integrations | Yes (desktop / hardware) | Yes (macOS) | **Yes (macOS ScreenCaptureKit + mic, zero bot)** |
+| Audio & transcript storage | Vendor cloud | Vendor cloud | Cloud / credit-gated | Local or cloud | **RAM-only & ephemeral (zero disk by default)** |
+| Live assertive client replies + guardrail | Post-call notes | Sales reply drafts (SaaS) | Ask Plaud (cloud) | General notes | **`⌘⇧C` grounded reply + `⚠️ Verify before promising:` + clean client copy** |
+| Real-time `★` highlights & 0 ms follow-up | Manual notes | Cloud sequences | Yes (`★` highlights) | Manual notes | **`⌘⇧M` live `★` + `0 ms` WhatsApp/Slack & E-mail follow-up (PT/EN/ES)** |
+| Hybrid local translations (`PT/EN/ES`) | Cloud AI | Cloud | 112+ langs (cloud) | Limited / cloud | **Apple Neural Engine (`0 MB` LLM) → local Ollama (`num_ctx 2048`), zero egress** |
+| Eco RAM / CPU resource governor | N/A (cloud) | N/A (cloud) | N/A (cloud) | No active governor | **`Auto / Eco / Turbo` + `0 ms` extractive fast-path + 1-click `Free RAM`** |
+| Confidential notes isolation | Cloud workspace | Cloud CRM | Cloud | Local | **Enforced in code (`knowledge/confidencial/` + `vault/` strictly local)** |
+| License & pricing | Paid Business/Enterprise | Paid B2B SaaS | Hardware + paid credits | Closed / MIT | **100% Free & MIT open source** |
 
 ---
+
+## What's New in v0.8.0 — Fast Assertive Client Replies, Local Translations & Eco Resource Governor
+
+Designed to combine the strongest workflow ideas from **Notion** (bot-free hybrid context), **Crono** (instant client intent & assertive sales replies), and **Plaud** (real-time `★` moment highlights & multilingual translation) — rebuilt **100% open source, RAM-only, and engineered not to crush your Mac**:
+
+- **Eco Resource Governor (`Auto / Eco / Turbo` + 1-Click `Free RAM`):** per-task Ollama sizing (`options: { num_ctx, num_thread }` sent strictly to local Ollama, never to remote providers), aggressive idle unload (`90s` Eco / `3m` Auto / `10m` Turbo), automatic `llama3.1:8b` downgrade and Radar throttling under macOS memory pressure, **`0 ms` zero-LLM extractive fast-path** for high-confidence factual notes, and a 1-click **`Free RAM` (`Liberar RAM`)** button (`POST /api/model/unload`).
+- **Fast Assertive Client Replies (`⌘⇧C`), `★` Live Highlights (`⌘⇧M`) & `0 ms` Follow-Up Playbooks:** `0 ms` 6-intent classifier (`pricing`, `timeline`, `security`, `scope`, `objection`, `question`/`claim` across PT-BR/EN/ES), grounded **`Client reply`** preset with an explicit `⚠️ Verify before promising:` guardrail whenever a figure is missing from your notes, **`for client` (`p/ cliente`)** copy stripping internal `[note.md]` citations and alerts, live `★` turn highlighting with `★ Starred` filter pill, and `0 ms` post-call **WhatsApp/Slack & Executive E-mail** templates (`PT-BR / EN / ES`) inside **Revisão**.
+- **Hybrid Local-First Translations (`PT-BR ↔ EN ↔ ES`):** Tier 1 uses Apple's on-device **Neural Engine** (`TranslationSession` in `meetly-extract translate`, macOS 26+, `0 MB` LLM RAM when language packs are downloaded) and falls back seamlessly to a lightweight local Ollama path (`num_ctx: 2048`, `temperature: 0`, prompt-injection hardened, 200-entry RAM LRU cache cleared on discard/close, strictly local-only). Includes inline per-turn/selection translation, opt-in **Live Bilingual Subtitles** (`Translate turns`, off by default, bounded queue yielding to live questions), and 1-click answer/follow-up translation (`→ PT / EN / ES`).
 
 ## What's New in v0.7.0 — Post-Call Cited Summary, Review Screen & Non-Intrusive Notification
 

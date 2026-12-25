@@ -216,7 +216,7 @@ test('acentos: nenhuma forma sem acento nos textos visíveis, títulos e aria-la
   const proibidas = /\b(transcricao|municao|municoes|voce|voces|ultima|ultimo|reuniao|reunioes|decisoes|analises|cartao|cartoes|conexao|objecoes|acoes|acao|nao|ja|so|tambem|sessao|opcoes|numero|conteudo|configuracao|informacao|atencao|saida|disponivel|possivel|nenhuma\s+fala|pagina|proximo|area)\b/i;
   const textos = [];
   // JS: só literais de texto (comentários e código ficam de fora).
-  for (const arquivo of ['web/app.js', 'web/meeting-ui.js', 'web/review-ui.js', 'web/review-screen.js']) {
+  for (const arquivo of ['web/app.js', 'web/meeting-ui.js', 'web/review-ui.js', 'web/review-screen.js', 'web/client-ui.js']) {
     const fonte = ler(arquivo);
     for (const m of fonte.matchAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g)) {
       if (!/^(\/\*|\/\/)/.test(m[0])) textos.push([arquivo, m[0].slice(1, -1).replace(/\$\{[^}]*\}/g, ' ')]);
@@ -236,7 +236,7 @@ test('acentos: nenhuma forma sem acento nos textos visíveis, títulos e aria-la
 });
 
 test('nada de innerHTML com texto dinâmico em web/', () => {
-  for (const arquivo of ['web/app.js', 'web/meeting-ui.js', 'web/review-ui.js', 'web/review-screen.js']) assert.doesNotMatch(ler(arquivo), /innerHTML|insertAdjacentHTML/, arquivo);
+  for (const arquivo of ['web/app.js', 'web/meeting-ui.js', 'web/review-ui.js', 'web/review-screen.js', 'web/client-ui.js']) assert.doesNotMatch(ler(arquivo), /innerHTML|insertAdjacentHTML/, arquivo);
 });
 
 // --- app nativo ---
