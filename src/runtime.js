@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { AudioCapture } from './capture.js';
 import { WhisperClient } from './asr.js';
@@ -42,6 +42,7 @@ import { HttpError } from './http-app.js';
 import { captureExitFailure, startFailure } from './failures.js';
 import { defaultLocale, isEnglish, msg, normalizeLocale } from './i18n.js';
 import { buildDemoSession } from './demo-session.js';
+import { SummaryService } from './summary-service.js';
 
 const execFileAsync = promisify(execFile);
 const PILOT_POLL_MS = 2000;
@@ -59,6 +60,20 @@ const PRESSURE_WARN = 2; // kern.memorystatus_vm_pressure_level: 1 normal, 2 ale
 async function memoryPressure() {
   const { stdout } = await execFileAsync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2000 });
   return Number(stdout.trim());
+}
+
+/** Cada pedido interativo ao modelo local segura o resumo final ate a resposta voltar (AGE-5667). */
+function holdingProvider(local, hold) {
+  const held = async run => {
+    const release = hold();
+    try { return await run(); } finally { release(); }
+  };
+  return {
+    get label() { return local.label; },
+    apiKeyEnv: local.apiKeyEnv,
+    stream: (...args) => held(() => local.stream(...args)),
+    complete: (...args) => held(() => local.complete(...args)),
+  };
 }
 
 /** timeout (30 s) != cancelado (trocada por outra pergunta ou parada) != erro inesperado. */
@@ -138,6 +153,7 @@ class MeetingRuntime extends EventEmitter {
     });
     this.archive = new MeetingArchive();
     this.preferences = adapters.preferences ?? new Preferences(config.preferencesFile);
+    this.summary = this.createSummary(config, adapters);
     this.pilot = new AutoDriver({ start: () => this.beginAutomatic(), stop: () => { if (!this.endNext()) void this.finishCapture(); },
       capturing: () => (this.session.capturing && !this.finishTask) || Boolean(this.preparation && !this.preparation.ended) || this.nextLive(), now: adapters.now, limits: adapters.pilotLimits });
     this.pilotTimer = null;
@@ -169,9 +185,128 @@ class MeetingRuntime extends EventEmitter {
     }
     const guard = new EgressGuard({ sensitiveFile: config.remote?.sensitiveGuardFile ?? '' });
     return new DualEngineProvider({
-      local, remote, policy: this.policy, guard, remoteVision: Boolean(config.remote?.vision),
+      local: holdingProvider(local, () => this.summary?.hold() ?? (() => {})), remote, policy: this.policy, guard, remoteVision: Boolean(config.remote?.vision),
       onEvent: (kind, detail) => this.onEngineEvent(kind, detail),
     });
+  }
+
+  /** Resumo final: provider proprio, so pela pista local e sem consentimento remoto (nunca o 11434). */
+  createSummary(config, adapters) {
+    let provider = null;
+    if (this.trustedLocal) {
+      provider = adapters.summaryProvider ?? adapters.provider ?? (this.lane
+        ? createProvider(config.copilot, { policy: new EgressPolicy(), lane: this.lane, getModel: () => this.summary.activeModel, laneOnly: true })
+        : null);
+    }
+    this.summaryLane = false;
+    return new SummaryService({
+      provider,
+      available: () => this.trustedLocal && Boolean(provider) && !/cloud/i.test(this.localModel()),
+      isCallActive: () => this.callActive(),
+      getModel: () => this.localModel(),
+      auto: () => this.summaryAuto(),
+      modelInstalled: adapters.summaryModelInstalled ?? (model => !this.lane || modelInstalled(model)),
+      memory: { pressure: this.memoryPressure, totalBytes: adapters.totalMemory ?? totalmem },
+      lane: { hold: model => this.holdSummaryLane(model), drop: () => this.dropSummaryLane() },
+      minLines: config.summary?.minLines ?? 8,
+      onChange: () => this.sendStatus(),
+    });
+  }
+
+  holdSummaryLane(model) {
+    if (!this.lane) return;
+    this.summaryLane = true;
+    this.lane.arm?.();
+    this.lane.configure?.({ model, parallel: 1 });
+    this.lane.setPinned?.(false);
+  }
+
+  dropSummaryLane() {
+    if (this.lane && this.summaryLane && !this.callActive()) this.lane.stop();
+    this.summaryLane = false;
+  }
+
+  summaryAuto() { return this.preferences.summaryAuto ?? Boolean(this.config.summary?.auto); }
+
+  /** Captura em curso ou prestes a comecar: o resumo nao disputa o Mac com ela. */
+  callActive() {
+    return this.session.capturing || this.session.phase === 'preparing' || Boolean(this.preparation) || Boolean(this.next)
+      || Boolean(this.finishTask) || (this.pilot.enabled && Boolean(this.pilot.call) && !this.pilot.pilot.dismissed);
+  }
+
+  /** Guarda a reuniao encerrada para o resumo; repetir o Parar nao registra de novo. */
+  registerMeeting(lostBacklog) {
+    const { id, transcript, stats } = this.session;
+    if (this.demoMode || !transcript.length) return;
+    this.summary.register({
+      id, locale: this.locale, startedAt: transcript[0].at, endedAt: transcript.at(-1).at,
+      lines: transcript.map(({ id: lineId, at, speaker, text }) => ({ id: lineId, at, speaker, text })),
+      pruned: stats.prunedEntries,
+      lost: lostBacklog + stats.cancelledSegments + stats.droppedSegments + stats.asrErrors,
+    });
+  }
+
+  /** Reunioes encerradas desta abertura, da mais antiga para a atual. */
+  meetings() {
+    const { id, phase, transcript, stats } = this.session;
+    const past = this.archive.list().map(row => ({ ...row, current: false }));
+    const current = phase === 'review' && transcript.length && !this.archive.get(id)
+      ? [{ id, segments: stats.segments, entries: transcript.length, startedAt: transcript[0].at, endedAt: transcript.at(-1).at, current: true }]
+      : [];
+    return [...past, ...current].map(row => this.summary.row(row));
+  }
+
+  meetingRow(id) {
+    const row = this.meetings().find(meeting => meeting.id === id);
+    if (!row) throw new HttpError(404, 'Reunião não encontrada.');
+    return row;
+  }
+
+  meetingDetail(id) { return this.summary.detailRow(this.meetingRow(id)); }
+
+  meetingLines(id) {
+    this.meetingRow(id);
+    const lines = this.summary.lines(id);
+    if (!lines) throw new HttpError(404, 'Reunião não encontrada.');
+    return lines;
+  }
+
+  requireSummary(id) {
+    if (!this.summary.head(id)) throw new HttpError(404, 'Reunião não encontrada.');
+  }
+
+  summarize(id) {
+    this.requireSummary(id);
+    try { return { summary: this.summary.start(id) }; } catch (error) {
+      if (error.code === 'provider') throw new HttpError(409, 'O resumo só roda com o modelo local.', 'provider');
+      throw error;
+    }
+  }
+
+  cancelSummary(id) {
+    this.requireSummary(id);
+    return { summary: this.summary.cancel(id) };
+  }
+
+  summaryItem({ id, ...change }) {
+    this.requireSummary(id);
+    const result = this.summary.act(id, change);
+    if (!result) throw new HttpError(400, 'Alteração inválida no resumo.');
+    return result;
+  }
+
+  summaryReviewed(id, missed) {
+    this.requireSummary(id);
+    const result = this.summary.attest(id, missed);
+    if (!result) throw new HttpError(400, 'Conferência inválida.');
+    return result;
+  }
+
+  setSummaryAuto(enabled) {
+    const saved = this.preferences.set('summaryAuto', enabled);
+    if (!saved) this.log('Não consegui guardar a escolha do resumo automático; ela vale até fechar o app.');
+    this.sendStatus();
+    return { summaryAuto: enabled };
   }
 
   onEngineEvent(kind, detail) {
@@ -463,7 +598,7 @@ class MeetingRuntime extends EventEmitter {
       autopilot: { enabled: this.pilot.enabled, message: this.pilotMessage,
         app: this.pilot.call?.name ?? '', inCall: Boolean(this.pilot.call), owned: this.pilot.pilot.owned, ends: this.pilotEnds },
       finishing: Boolean(this.finishTask), nextCapturing: this.nextLive(),
-      archive: this.archive.list(),
+      archive: this.archive.list(), meetings: this.meetings(), summaryAuto: this.summaryAuto(),
       asr: { vocabulary: { curated: this.asrVocabulary.curated, automatic: this.asrVocabulary.automatic, chars: this.asrVocabulary.chars } },
       liveContext: { enabled: this.features.liveContext, minScore: this.liveContext.limits.minScore },
       agents: this.agents.status(),
@@ -503,6 +638,7 @@ class MeetingRuntime extends EventEmitter {
       throw new HttpError(409, msg(this.locale, 'demoActiveCaptureError'), 'capture_active');
     }
     if (requestedLocale) this.locale = normalizeLocale(requestedLocale, this.locale);
+    if (this.demoMode) this.summary.remove(this.session.id);
     this.archiveCurrent();
     this.stopCapture({ discard: true });
     this.session.begin();
@@ -513,6 +649,8 @@ class MeetingRuntime extends EventEmitter {
     this.send('context:state', this.context.snapshot(this.readinessMetrics()));
     this.send('status', { ...this.status(), startedAt: demo.transcript[0]?.at ?? null });
     for (const entry of demo.transcript) this.session.addTranscript(entry);
+    this.summary.register({ id: this.session.id, lines: demo.transcript.map(({ id, at, speaker, text }) => ({ id, at, speaker, text })),
+      locale: this.locale, startedAt: demo.transcript[0].at, endedAt: demo.transcript.at(-1).at, preset: demo.summary });
     this.insights.state = demo.state;
     this.insights.briefings = demo.briefings;
     this.insights.consumedId = this.session.transcript.at(-1)?.id ?? null; // o exemplo ja vem lido
@@ -553,16 +691,19 @@ class MeetingRuntime extends EventEmitter {
    * navegador por pedido do usuario. O servidor nunca grava isto em disco.
    */
   minutes(kind = 'ata', archiveId = '') {
+    // O id da reuniao atual pede a ata inteira dela, que ainda nao foi para o arquivo.
+    if (archiveId === this.session.id) return this.minutes('completa');
     if (archiveId) {
-      const saved = this.archive.get(archiveId);
+      const saved = this.archive.render(archiveId, this.summary.minutesView(archiveId));
       if (!saved) throw new HttpError(404, 'Reunião não encontrada.');
-      return { markdown: saved.markdown, filename: saved.filename };
+      return saved;
     }
     const { transcript, answers } = this.session;
     const steering = [this.steering.current, ...this.steering.history].filter(Boolean);
     const markdown = kind === 'respostas'
       ? buildAnswersExport({ answers, transcript, locale: this.locale })
-      : buildMinutes({ state: this.insights.state, transcript, answers, briefings: this.insights.briefings, steering, locale: this.locale });
+      : buildMinutes({ state: this.insights.state, transcript, answers, briefings: this.insights.briefings, steering, locale: this.locale,
+        summary: this.summary.minutesView(this.session.id) });
     // "completa" e o arquivo baixado: leva as falas. A copiada ("ata") vai para e-mail, sem elas.
     const full = kind === 'completa' && transcript.length ? `${markdown.trimEnd()}\n\n${transcriptSection(transcript, this.locale)}` : markdown;
     const filename = minutesFilename(transcript[0]?.at ?? Date.now(), { locale: this.locale, kind });
@@ -842,7 +983,12 @@ class MeetingRuntime extends EventEmitter {
   /** Reuniao nova nunca apaga a anterior: a ata fica na memoria ate o app fechar. */
   archiveCurrent() {
     if (this.demoMode || !this.session.transcript.length) return;
-    this.archive.add({ id: this.session.id, segments: this.session.stats.segments, transcript: this.session.transcript, locale: this.locale, ...this.minutes('ata') });
+    const { id, transcript, answers, stats } = this.session;
+    const inputs = { state: this.insights.state, answers: [...answers], briefings: this.insights.briefings,
+      steering: [this.steering.current, ...this.steering.history].filter(Boolean) };
+    const filename = minutesFilename(transcript[0].at, { locale: this.locale, kind: 'ata' });
+    const evicted = this.archive.add({ id, segments: stats.segments, transcript, locale: this.locale, filename, inputs });
+    for (const gone of evicted) this.summary.remove(gone);
   }
 
   beginCapture({ auto = false } = {}) {
@@ -944,7 +1090,11 @@ class MeetingRuntime extends EventEmitter {
         }
       : null;
     this.archiveCurrent();
+    if (this.demoMode) this.summary.remove(this.session.id);
     this.session.begin();
+    // Antes do prepare(): o resumo sai da frente e a pista dele cai antes de a captura armar de novo.
+    this.summary.sync();
+    if (this.summaryLane) { this.lane?.stop(); this.summaryLane = false; }
     this.demoMode = false;
     this.manualBrief = false;
     this.policy.reset();
@@ -1098,9 +1248,11 @@ class MeetingRuntime extends EventEmitter {
   stopCapture({ discard = false, handover = false } = {}) {
     this.cancelNext();
     this.finishTask = null;
+    const lostBacklog = this.backlog.length;
     this.backlog = [];
     this.stopPartials();
     this.session.stop({ discard });
+    if (!discard) this.registerMeeting(lostBacklog);
     this.manualBrief = false;
     this.preparation = null;
     this.policy.reset();
@@ -1116,7 +1268,8 @@ class MeetingRuntime extends EventEmitter {
     if (!handover) {
       this.capture.stop();
       this.whisper.stop(); // Only an owned whisper process is terminated.
-      this.lane?.stop(); // Fim da reuniao: o modelo dedicado sai da memoria.
+      // Fim da reuniao: o modelo dedicado sai da memoria. Na mao do resumo, quem solta a pista e a fila.
+      if (!this.summaryLane) this.lane?.stop();
     }
     if (discard) {
       this.demoMode = false;
@@ -1130,6 +1283,7 @@ class MeetingRuntime extends EventEmitter {
       this.liveContext.forget();
       this.send('reset', { sessionId: this.session.id });
     }
+    if (!handover) this.summary.sync();
     this.sendStatus();
   }
 
@@ -1199,17 +1353,28 @@ class MeetingRuntime extends EventEmitter {
   /** Apaga a reuniao da tela. Se ela ja nao for a atual, apaga so ela e nao encosta na captura em curso. */
   async discard(sessionId = this.session.id) {
     if (sessionId !== this.session.id) { this.deleteArchived(sessionId); return; }
+    this.discardCurrent();
+  }
+
+  discardCurrent() {
     this.pilot.pilot.dismiss(this.pilot.now());
+    this.summary.remove(this.session.id);
     this.stopCapture({ discard: true });
   }
 
-  /** Apaga uma reuniao anterior da memoria. */
+  /** Apaga uma reuniao da memoria; a atual, ja encerrada, leva junto a transcricao da tela. */
   deleteArchived(id) {
-    this.archive.remove(id);
-    this.sendStatus();
+    if (id === this.session.id && !this.session.capturing && this.session.phase !== 'preparing') this.discardCurrent();
+    else {
+      this.archive.remove(id);
+      this.summary.remove(id);
+      this.sendStatus();
+    }
     return { archive: this.archive.list() };
   }
   async close() {
+    this.summary.close();
+    this.dropSummaryLane(); // A fila fechou: o stopCapture abaixo volta a ser dono da pista.
     this.feed?.close();
     this.vault?.close();
     // Fechando: nada de esperar a fila; o app nativo mata o servidor em 3 s e o Whisper ficaria orfao.
@@ -1244,6 +1409,7 @@ class MeetingRuntime extends EventEmitter {
       if (this.next?.auto) this.endNext();
       await this.pilot.disable();
     }
+    this.summary.sync(); // Sem o automatico, a chamada detectada deixa de segurar o resumo.
     this.sendStatus();
   }
 
@@ -1265,7 +1431,10 @@ class MeetingRuntime extends EventEmitter {
       this.pilotMessage = this.startFailedMessage(error);
     } finally {
       this.probing = false;
-      if (this.pilotKey() !== before) this.sendStatus();
+      if (this.pilotKey() !== before) {
+        this.summary.sync();
+        this.sendStatus();
+      }
     }
   }
 
@@ -1340,8 +1509,9 @@ class MeetingRuntime extends EventEmitter {
     const useRemote = engine !== 'local' && !restricted && this.engine.isRemoteActive();
     const signal = AbortSignal.any([controller.signal, this.session.controller.signal, AbortSignal.timeout(this.answerBudgetMs(useRemote))]);
     const active = () => epoch === this.session.epoch && !signal.aborted && this.session.currentAnswer === controller;
-    // Modelo local atende 1 pedido por vez: a resposta passa na frente do ciclo do Radar.
+    // Modelo local atende 1 pedido por vez: a resposta passa na frente do ciclo do Radar e do resumo final.
     if (!useRemote && this.trustedLocal) this.insights.yieldToAnswer();
+    const releaseSummary = !useRemote && this.trustedLocal && this.summary ? this.summary.hold() : () => {};
     try {
       const kb = useRemote ? this.publicKnowledge : this.knowledge;
       const query = selection?.text ? `${question} ${selection.text.slice(0, 400)}` : question;
@@ -1377,6 +1547,7 @@ class MeetingRuntime extends EventEmitter {
     } catch (error) {
       if (started && epoch === this.session.epoch) this.send('answer:end', { id, aborted: true, reason: answerFailureReason(error, signal) });
     } finally {
+      releaseSummary();
       if (this.session.currentAnswer === controller) {
         this.session.currentAnswer = null;
         this.insights.resumeAfterAnswer();

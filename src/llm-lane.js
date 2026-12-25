@@ -8,14 +8,14 @@ import { EgressPolicy, networkSignal } from './policy.js';
 import { abortable } from './session.js';
 
 /**
- * Pista dedicada do modelo local durante a reuniao (0.2.9).
+ * Pista dedicada do modelo local durante a reuniao (AGE-5437, 0.2.9).
  *
  * O Ollama compartilhado (11434) tambem atende as automacoes, com 1 modelo carregado e 1 pedido
  * por vez: qualquer automacao derrubava ou bloqueava o modelo da Deixa no meio da reuniao.
  * A Deixa sobe o proprio `ollama serve` em 11435, com contexto de 8k (os prompts da Deixa ficam
  * abaixo de ~4k tokens; o padrao do servidor era 32k, 9,2 GB em memoria).
  *
- * 0.4.1: sob demanda. A captura so arma a pista (`arm`); o modelo carrega no primeiro uso
+ * 0.4.1 (AGE-5648): sob demanda. A captura so arma a pista (`arm`); o modelo carrega no primeiro uso
  * (`acquire`, chamado pelo provider) ou no aviso de uso proximo (`prewarm`), e sai apos `idleMs` sem
  * pedido, salvo com um recurso continuo ligado (`setPinned`). Ao parar a captura o processo morre.
  * Sem o binario, ou se a pista nao subir, tudo segue pelo Ollama compartilhado.
@@ -36,13 +36,15 @@ export function laneEnvironment(config, base = process.env) {
     OLLAMA_KEEP_ALIVE: '30m',
     OLLAMA_MAX_LOADED_MODELS: '1',
     OLLAMA_NUM_PARALLEL: String(config.parallel ?? 1),
-    // 0.2.10: flash attention + cache KV em 8 bits. A/B intercalado com gemma4 12B:
+    // 0.2.10 (AGE-5437): flash attention + cache KV em 8 bits. A/B intercalado com gemma4 12B:
     // resposta 3,3-3,6 s (era 4,3-5,3 s), p90 ~4,5 s (era ~10 s), KV 1.600 -> 816 MiB,
     // Radar 91% e 67/85 no gabarito (era 87% e 65/85). O KV quantizado exige flash attention.
     OLLAMA_FLASH_ATTENTION: '1',
     OLLAMA_KV_CACHE_TYPE: config.kvCacheType ?? 'q8_0',
     // Dois servidores no mesmo diretorio de modelos: este nunca apaga blob de download alheio.
     OLLAMA_NOPRUNE: '1',
+    // Chave so-local do Ollama: a transcricao nunca segue para modelo na nuvem.
+    OLLAMA_NO_CLOUD: '1',
   };
 }
 

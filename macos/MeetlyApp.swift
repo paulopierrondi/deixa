@@ -2,11 +2,13 @@ import AppKit
 import Foundation
 import Security
 import ServiceManagement
+import UserNotifications
 import WebKit
 
 @main
 final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate,
-                       WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler {
+                       WKNavigationDelegate, WKDownloadDelegate, WKScriptMessageHandler,
+                       UNUserNotificationCenterDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var visualWindow: NSWindow?
@@ -93,6 +95,9 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
         window.setFrameAutosaveName("DeixaMain")
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        if Bundle.main.bundleIdentifier != nil {
+            UNUserNotificationCenter.current().delegate = self
+        }
         if isPortuguese {
             showStartupPage(title: "Iniciando a Deixa…", detail: "Preparando a transcrição local. Isso leva alguns segundos.", retry: false)
         } else {
@@ -462,6 +467,12 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
             }
         case "copyImage":
             copyPngDataUrl(body["dataUrl"] as? String)
+        case "notifySummary":
+            postSummaryNotification(
+                id: body["id"] as? String ?? "",
+                title: body["title"] as? String ?? "",
+                body: body["body"] as? String ?? ""
+            )
         case "openVisualWindow":
             openVisualWindow(title: body["title"] as? String ?? "Visual", svg: body["svg"] as? String ?? "",
                              theme: body["theme"] as? String ?? "dark")
@@ -488,6 +499,53 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
               NSImage(data: data) != nil else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setData(data, forType: .png)
+    }
+
+    // MARK: - Notificação de resumo pronto sem roubar foco (AGE-5667 / T6)
+
+    /// Envia aviso discreto no macOS só quando a janela não está em foco; nunca chama NSApp.activate aqui.
+    private func postSummaryNotification(id: String, title: String, body: String) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        guard !(NSApp.isActive && window.isVisible && !window.isMiniaturized) else { return }
+        let safeId = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard safeId.count >= 8, safeId.count <= 64,
+              safeId.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "-" }) else { return }
+        let cleanTitle = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        let cleanBody = String(body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
+        guard !cleanTitle.isEmpty, !cleanBody.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = cleanTitle
+            content.body = cleanBody
+            content.userInfo = ["meetingId": safeId]
+            let request = UNNotificationRequest(identifier: "deixa-summary-\(safeId)", content: content, trigger: nil)
+            center.add(request, withCompletionHandler: nil)
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        defer { completionHandler() }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        guard let meetingId = response.notification.request.content.userInfo["meetingId"] as? String else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.window.isMiniaturized { self.window.deminiaturize(nil) }
+            self.window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            guard let data = try? JSONSerialization.data(withJSONObject: [meetingId]),
+                  let list = String(data: data, encoding: .utf8) else { return }
+            self.webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('deixa:open-review', {detail: {id: \(list)[0]}}))")
+        }
     }
 
     /// Janela limpa só com o diagrama SVG (sem transcrição, Radar ou scripts) para compartilhar na call.

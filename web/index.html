@@ -22,6 +22,7 @@
           <button id="cancel-prepare" type="button" hidden>Cancelar</button>
           <button id="search-open" type="button" class="ghost" title="Buscar na transcrição, respostas e Radar (⌘K)" aria-label="Buscar na reunião">⌘K</button>
           <button id="shortcuts-open" type="button" class="ghost" aria-haspopup="dialog" title="Atalhos de teclado (?)" aria-label="Atalhos de teclado">?</button>
+          <button id="review-open" type="button" class="ghost" aria-haspopup="dialog" title="Revisar resumos das reuniões desta sessão (⌘⇧R)" hidden>Revisão</button>
           <button id="agent-open" type="button" class="agent-open" aria-haspopup="dialog" title="Manda um pedido para o Claude Code, o Codex ou o Antigravity. Atalho: ⌘⇧A"><span class="agent-icon" aria-hidden="true">↗</span> Agente</button>
           <button id="header-more" type="button" class="ghost header-more" aria-expanded="false" aria-controls="session-bar" title="Mostrar ou recolher recursos e modos da reunião">Ajustes ▾</button>
         </div>
@@ -99,6 +100,7 @@
             <span>Salvar na base guarda decisões e compromissos — nunca a transcrição.</span>
           </div>
           <div class="review-actions">
+            <button id="review-banner-open" type="button">Ver resumo</button>
             <button id="review-copy" type="button">Copiar ata</button>
             <a id="review-download" class="ghost" href="/api/ata-completa" download>Baixar ata</a>
             <button id="review-save" type="button">Salvar na base</button>
@@ -431,7 +433,37 @@
           <div class="shortcut-row"><span data-sc="select">Selecionar fala ou intervalo para ações rápidas</span><span class="shortcut-keys"><kbd data-sc="click-kbd">Clique</kbd> / <kbd>⇧</kbd></span></div>
           <div class="shortcut-row"><span data-sc="paste">Colar print ou imagem no contexto com OCR local</span><span class="shortcut-keys"><kbd>⌘</kbd><kbd>V</kbd></span></div>
           <div class="shortcut-row"><span data-sc="agent">Mandar pedido para Claude Code, Codex ou Antigravity</span><span class="shortcut-keys"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>A</kbd></span></div>
+          <div class="shortcut-row"><span data-sc="review">Abrir tela de Revisão dos resumos desta sessão</span><span class="shortcut-keys"><kbd>⌘</kbd><kbd>⇧</kbd><kbd>R</kbd></span></div>
         </section>
+      </div>
+    </dialog>
+
+    <dialog id="review-dialog" class="agent-dialog review-dialog" aria-labelledby="review-dialog-title">
+      <div class="dialog-head review-dialog-head">
+        <h2 id="review-dialog-title">Revisão de reuniões</h2>
+        <div class="head-tools review-head-tools">
+          <label class="switch" title="Gera o resumo local automaticamente quando a reunião termina. Começa desligado.">
+            <input type="checkbox" id="review-auto-toggle" role="switch" /><span id="review-auto-text">Resumo automático</span>
+          </label>
+          <a id="review-export-ata" class="ghost" href="/api/ata-completa" download>Baixar ata</a>
+          <button id="review-close" type="button" class="ghost" aria-label="Fechar">Fechar</button>
+        </div>
+      </div>
+      <nav id="review-mobile-tabs" class="review-mobile-tabs" aria-label="Seções da revisão">
+        <button type="button" class="ghost" data-review-tab="list" aria-pressed="false">Reuniões</button>
+        <button type="button" class="ghost" data-review-tab="detail" aria-pressed="true">Resumo</button>
+        <button type="button" class="ghost" data-review-tab="transcript" aria-pressed="false">Transcrição</button>
+      </nav>
+      <div id="review-layout" class="review-layout" data-review-pane="detail">
+        <aside id="review-meetings" class="review-meetings" tabindex="0" role="region" aria-label="Reuniões desta sessão"></aside>
+        <section id="review-detail" class="review-detail" tabindex="0" role="region" aria-label="Resumo da reunião selecionada"></section>
+        <aside id="review-transcript-pane" class="review-transcript-pane" tabindex="0" role="region" aria-label="Transcrição citada da reunião" hidden>
+          <div class="review-transcript-head">
+            <h3 id="review-transcript-title">Transcrição citada</h3>
+            <button id="review-transcript-close" type="button" class="ghost" aria-label="Ocultar transcrição">Fechar</button>
+          </div>
+          <div id="review-transcript-list" class="review-transcript-list"></div>
+        </aside>
       </div>
     </dialog>
 

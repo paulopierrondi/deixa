@@ -6,10 +6,12 @@
  */
 
 import { isEnglish } from './i18n.js';
+import { buildItems, templateOverview } from './summary-reduce.js';
 import { renderVisualSvg } from './visuals.js';
 
 const SAMPLES = {
   en: {
+    dueSaid: 'right after this call',
     theme: 'Local-first architecture & Apple Silicon latency',
     goal: 'Validate zero-cloud audio, RAM budgets, and offline screen-share diagrams',
     transcript: [
@@ -21,6 +23,7 @@ const SAMPLES = {
       { speaker: 'me', offsetSec: -74, text: 'I will share the 8/16/24 GB benchmark matrix and the architecture diagram right after this call.' },
       { speaker: 'remote', offsetSec: -46, text: 'One open concern: how fast is the first cited answer when Radar is running in parallel?' },
       { speaker: 'me', offsetSec: -18, text: 'With the dedicated Ollama lane set to parallel 2 and anchored prompt windows, first-chunk latency averages 1.6 to 2.4 seconds.' },
+      { speaker: 'remote', offsetSec: -6, text: 'One open item for next time: who signs off the local model on the security team?' },
     ],
     state: {
       topics: [
@@ -82,6 +85,7 @@ const SAMPLES = {
     },
   },
   'pt-BR': {
+    dueSaid: 'logo depois desta call',
     theme: 'Arquitetura local-first e latência no Apple Silicon',
     goal: 'Validar áudio 100% local, consumo de RAM e diagramas limpos na call',
     transcript: [
@@ -93,6 +97,7 @@ const SAMPLES = {
       { speaker: 'me', offsetSec: -74, text: 'Eu te mando a matriz de 8/16/24 GB e o diagrama da arquitetura logo depois desta call.' },
       { speaker: 'remote', offsetSec: -46, text: 'Uma dúvida aberta: qual a latência da primeira resposta citada quando o Radar roda em paralelo?' },
       { speaker: 'me', offsetSec: -18, text: 'Com a pista dedicada do Ollama em paralelo 2 e janela ancorada, o primeiro trecho sai em 1,6 a 2,4 segundos.' },
+      { speaker: 'remote', offsetSec: -6, text: 'Fica uma pergunta para a próxima reunião: quem aprova o modelo local no time de segurança?' },
     ],
     state: {
       topics: [
@@ -155,6 +160,19 @@ const SAMPLES = {
   },
 };
 
+/** Resumo pronto do exemplo: aparece sem chamar modelo nenhum. */
+function demoSummary(transcript, topics, dueSaid, locale) {
+  const picks = [
+    { kind: 'decision', lineId: transcript[4].id },
+    { kind: 'commitment', lineId: transcript[5].id, due: dueSaid },
+    { kind: 'question', lineId: transcript.at(-1).id },
+  ];
+  const labels = topics.map(topic => ({ label: topic.label, mentions: topic.mentions }));
+  const minutes = Math.round((transcript.at(-1).at - transcript[0].at) / 60000);
+  const overview = templateOverview({ counts: { decisions: 1, commitments: 1, questions: 1 }, topics: labels, minutes, locale });
+  return { items: buildItems(transcript, picks), overview, topics: labels, read: transcript.length, total: transcript.length, model: null };
+}
+
 export function buildDemoSession(locale = 'pt-BR', now = Date.now(), sessionId = 'demo-session') {
   const sample = isEnglish(locale) ? SAMPLES.en : SAMPLES['pt-BR'];
   const transcript = sample.transcript.map((item, idx) => ({
@@ -216,5 +234,6 @@ export function buildDemoSession(locale = 'pt-BR', now = Date.now(), sessionId =
     briefings: [briefing],
     answer,
     visual,
+    summary: demoSummary(transcript, state.topics, sample.dueSaid, locale),
   };
 }

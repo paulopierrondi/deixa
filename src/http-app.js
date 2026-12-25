@@ -7,7 +7,9 @@ const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/index.html':
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/features-ui.js': ['features-ui.js', 'text/javascript; charset=utf-8'],
-  '/meeting-ui.js': ['meeting-ui.js', 'text/javascript; charset=utf-8'], '/styles.css': ['styles.css', 'text/css; charset=utf-8'] };
+  '/meeting-ui.js': ['meeting-ui.js', 'text/javascript; charset=utf-8'],
+  '/review-ui.js': ['review-ui.js', 'text/javascript; charset=utf-8'],
+  '/review-screen.js': ['review-screen.js', 'text/javascript; charset=utf-8'], '/styles.css': ['styles.css', 'text/css; charset=utf-8'] };
 
 export class HttpError extends Error {
   constructor(status, message, code) { super(message); this.status = status; if (code) this.code = code; }
@@ -131,7 +133,7 @@ export function createApp({ runtime, root, instanceId = '' }) {
       '/api/visuals': () => json(response, 200, { visuals: runtime.listVisuals?.() ?? [] }),
       '/api/ata': () => download(response, runtime.minutes('ata')), '/api/respostas': () => download(response, runtime.minutes('respostas')) };
     if (routes[url.pathname]) return routes[url.pathname]();
-    if (serveDynamic(response, url.pathname)) return;
+    if (serveMeeting(response, url.pathname) || serveDynamic(response, url.pathname)) return;
     return serveStatic(response, url.pathname);
   }
 
@@ -148,6 +150,14 @@ export function createApp({ runtime, root, instanceId = '' }) {
     const filename = String(runtime.locale ?? '').toLowerCase().startsWith('en') ? 'diagram-deixa.svg' : 'diagrama-deixa.svg';
     response.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'content-disposition': `attachment; filename="${filename}"` });
     response.end(theme?.toLowerCase() === 'light' ? item.svgLight : item.svgDark);
+    return true;
+  }
+
+  function serveMeeting(response, path) {
+    const meeting = /^\/api\/meetings\/([a-z0-9-]{8,64})(\/lines)?$/i.exec(path);
+    if (!meeting) return false;
+    const [, id, lines] = meeting;
+    json(response, 200, lines ? runtime.meetingLines(id) : runtime.meetingDetail(id));
     return true;
   }
 
@@ -182,10 +192,25 @@ export function createApp({ runtime, root, instanceId = '' }) {
     response.end(await readFile(file));
   }
 
+  /** Rotas do resumo final (AGE-5667). */
+  function summaryRoutes(payload) {
+    const id = { type: 'string', max: 64 };
+    const text = max => ({ type: 'string', max, optional: true });
+    return {
+      '/api/meetings/summarize': [{ id }, () => runtime.summarize(payload.id)],
+      '/api/meetings/summary/cancel': [{ id }, () => runtime.cancelSummary(payload.id)],
+      '/api/meetings/item': [{ id, itemId: id, action: { type: 'string', max: 16 }, text: text(600), ownerName: text(60), due: text(80) },
+        () => runtime.summaryItem(payload)],
+      '/api/meetings/reviewed': [{ id, missed: { type: 'number' } }, () => runtime.summaryReviewed(payload.id, payload.missed)],
+      '/api/summary/auto': [{ enabled: { type: 'boolean' } }, () => runtime.setSummaryAuto(payload.enabled)],
+    };
+  }
+
   async function post(request, response, path) {
     const maxBytes = path === '/api/attachments' ? 12 * 1024 * 1024 : 16384;
     const payload = await body(request, maxBytes);
     const routes = {
+      ...summaryRoutes(payload),
       '/api/start': [{}, () => runtime.start()],
       '/api/stop': [{ now: { type: 'boolean', optional: true } }, () => runtime.stop(payload)],
       '/api/archive/delete': [{ id: { type: 'string', max: 64 } }, () => runtime.deleteArchived(payload.id)],

@@ -1,4 +1,4 @@
-// Bloco 4: acabamento — tokens e contraste, acentos, controles, rolagem do radar, acessibilidade e app nativo.
+// Bloco 4 (AGE-5436): acabamento — tokens e contraste, acentos, controles, rolagem do radar, acessibilidade e app nativo.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -216,7 +216,7 @@ test('acentos: nenhuma forma sem acento nos textos visíveis, títulos e aria-la
   const proibidas = /\b(transcricao|municao|municoes|voce|voces|ultima|ultimo|reuniao|reunioes|decisoes|analises|cartao|cartoes|conexao|objecoes|acoes|acao|nao|ja|so|tambem|sessao|opcoes|numero|conteudo|configuracao|informacao|atencao|saida|disponivel|possivel|nenhuma\s+fala|pagina|proximo|area)\b/i;
   const textos = [];
   // JS: só literais de texto (comentários e código ficam de fora).
-  for (const arquivo of ['web/app.js', 'web/meeting-ui.js']) {
+  for (const arquivo of ['web/app.js', 'web/meeting-ui.js', 'web/review-ui.js', 'web/review-screen.js']) {
     const fonte = ler(arquivo);
     for (const m of fonte.matchAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g)) {
       if (!/^(\/\*|\/\/)/.test(m[0])) textos.push([arquivo, m[0].slice(1, -1).replace(/\$\{[^}]*\}/g, ' ')]);
@@ -236,7 +236,7 @@ test('acentos: nenhuma forma sem acento nos textos visíveis, títulos e aria-la
 });
 
 test('nada de innerHTML com texto dinâmico em web/', () => {
-  for (const arquivo of ['web/app.js', 'web/meeting-ui.js']) assert.doesNotMatch(ler(arquivo), /innerHTML|insertAdjacentHTML/, arquivo);
+  for (const arquivo of ['web/app.js', 'web/meeting-ui.js', 'web/review-ui.js', 'web/review-screen.js']) assert.doesNotMatch(ler(arquivo), /innerHTML|insertAdjacentHTML/, arquivo);
 });
 
 // --- app nativo ---

@@ -9,6 +9,7 @@ test('a sessão nativa usa transcrição local e inicia sem IA automática', () 
   assert.equal(env.MEETLY_VAD_MAX_SEGMENT_MS, undefined, 'teto de 6 s cortava palavra no meio');
   assert.equal(env.MEETLY_AUTO_ANSWER, '0');
   assert.equal(env.MEETLY_INSIGHTS, '0');
+  assert.equal(env.MEETLY_SUMMARY_AUTO, '0', 'resumo automatico nasce desligado ate o dono aprovar a qualidade');
   assert.equal(env.MEETLY_PROVIDER, 'ollama');
   assert.equal(env.MEETLY_WHISPER_MODEL, '/Users/test/.cache/whisper/ggml-large-v3-turbo.bin');
 });

@@ -9,14 +9,15 @@ export const PRESETS = {
   deepseek: { kind: 'openai', baseUrl: 'https://api.deepseek.com', model: '', apiKeyEnv: 'DEEPSEEK_API_KEY', tokenParam: 'max_tokens', reasoningHeadroom: 1200 },
   'deepseek-flash': { kind: 'openai', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKeyEnv: 'DEEPSEEK_API_KEY', tokenParam: 'max_tokens', reasoningHeadroom: 0, reasoningEffort: 'none' },
   zai: { kind: 'openai', baseUrl: 'https://api.z.ai/api/paas/v4', model: '', apiKeyEnv: 'ZAI_API_KEY', tokenParam: 'max_tokens' },
-  // reasoning_effort none: o gemma4 pensa antes de responder e nada chegava em 30 s (0.2.4);
+  // reasoning_effort none: o gemma4 pensa antes de responder e nada chegava em 30 s (AGE-5437, 0.2.4);
   // o llama aceita o campo e ignora.
   ollama: { kind: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', model: 'llama3.1:8b', apiKeyEnv: null, tokenParam: 'max_tokens', reasoningEffort: 'none' },
 };
 
-export function createProvider(config, { policy = new EgressPolicy(), fetchImpl = fetch, lane = null, getModel = null } = {}) {
+/** laneOnly: o pedido so vale na pista dedicada; sem ela falha em vez de ir ao Ollama compartilhado. */
+export function createProvider(config, { policy = new EgressPolicy(), fetchImpl = fetch, lane = null, getModel = null, laneOnly = false } = {}) {
   const preset = PRESETS[config.provider];
-  if (!preset) throw new Error('Provedor não permitido.');
+  if (!preset || (laneOnly && config.provider !== 'ollama')) throw new Error('Provedor não permitido.');
   const resolved = { ...preset, ...config, baseUrl: config.baseUrl || preset.baseUrl, model: config.model || preset.model,
     reasoningHeadroom: preset.reasoningHeadroom ?? 0 };
   if (/qwen|kimi|moonshot/i.test(resolved.model) || /deepseek.*pro/i.test(resolved.model)) throw new Error('Modelo aposentado ou fora do catálogo aprovado.');
@@ -40,6 +41,7 @@ export function createProvider(config, { policy = new EgressPolicy(), fetchImpl 
       policy.assert('llm', laneBase);
       return localClient(laneBase);
     }
+    if (laneOnly) throw Object.assign(new Error('Pista local indisponível.'), { code: 'lane_unavailable' });
     if (!resolved.model) throw new Error('Configure um modelo explícito validado para o provedor remoto.');
     policy.assert('llm', resolved.baseUrl);
     if (resolved.apiKeyEnv && !process.env[resolved.apiKeyEnv]) throw new Error('Credencial do provedor indisponível.');

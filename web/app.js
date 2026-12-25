@@ -5,6 +5,7 @@ import {
   radarPlaceholders, resumeLabel, saveBaseView, saveErrorMessage, savedMessage, shortcutAction, showNewCardNotice, splitAnswer, statusLine, stripCitations, toggleView, transcriptEmptyText, answerDoneLabel,
 } from './meeting-ui.js';
 import { initDeixaFeatures } from './features-ui.js';
+import { initReviewScreen } from './review-screen.js';
 import {
   EN_SNIPPETS, applyDomLocale, formatActionTagUi, formatAgentButtonTitleUi, formatAgentNotesUi, formatAgentPersistenceUi, formatAgentPreviewBtnUi, formatAgentPrimaryUi,
   formatAnswerDoneUi, formatAnswerOutcomeUi, formatAnswerPlaceholderUi, formatAnswerWaitUi,
@@ -134,6 +135,7 @@ let briefError = '';
 let askPending = false;
 let featuresPending = false;
 let features = null;
+let reviewScreen = null;
 let answerBadges = null;
 let radarText = radarPlaceholders({});
 // "Contexto agora": só na memória da janela; sai com a reunião (reset) e nunca vai para ata ou disco.
@@ -225,6 +227,12 @@ function renderArchive(items) {
       if (bridge.available) downloads.archived(item.id, item.segments);
       else applyMark({ sessionId: item.id, segments: item.segments });
     });
+    const reviewBtn = document.createElement('button');
+    reviewBtn.type = 'button';
+    reviewBtn.className = 'ghost';
+    reviewBtn.textContent = isEn() ? 'Review' : 'Revisar';
+    reviewBtn.setAttribute('aria-label', `${reviewBtn.textContent} ${item.label}`);
+    reviewBtn.addEventListener('click', () => reviewScreen?.open(item.id, reviewBtn));
     const erase = document.createElement('button');
     erase.type = 'button';
     erase.className = 'ghost';
@@ -233,7 +241,7 @@ function renderArchive(items) {
     erase.addEventListener('click', () => eraseMeeting('/api/archive/delete', { id: item.id }));
     const actions = document.createElement('span');
     actions.className = 'archive-actions';
-    actions.append(link, erase);
+    actions.append(link, reviewBtn, erase);
     row.append(label, actions);
     return row;
   }));
@@ -417,6 +425,7 @@ function syncLocale(nextRaw) {
   }
   if (lastState?.insights) renderInsights(lastState.insights);
   features?.onLocaleChange?.(uiLocale);
+  reviewScreen?.onLocaleChange?.(uiLocale);
 }
 
 function renderStatus(state) {
@@ -457,6 +466,7 @@ function renderStatus(state) {
   renderSave();
   syncPanelTabs();
   features?.onStatus(state);
+  reviewScreen?.onStatus(state);
 }
 
 /** Rótulo e estado do "Salvar na base" saem do estado do servidor; aria-disabled mantém o foco no botão. */
@@ -2051,6 +2061,18 @@ features = initDeixaFeatures({
       onAgentFormChange();
     }
   },
+});
+
+reviewScreen = initReviewScreen({
+  post,
+  bridge,
+  downloads,
+  applyMark,
+  exportMark,
+  getState: () => lastState,
+  getLocale: () => uiLocale,
+  notify,
+  copyText,
 });
 
 elements.localeToggle.addEventListener('click', async () => {

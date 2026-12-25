@@ -135,7 +135,7 @@ export const config = {
     // 'transcript' poe a transcricao antes da BASE (prefixo estavel para o cache do llama-server).
     promptOrder: String(process.env.MEETLY_PROMPT_ORDER ?? '').trim().toLowerCase() === 'transcript' ? 'transcript' : 'base',
     // Frase escolhida pelo modelo so vai a tela se dividir ao menos N palavras com a pergunta.
-    // Medido em (76 perguntas com gabarito): 2 corta o ruido de 55 para 12 e mantem 10
+    // Medido em AGE-5437 (76 perguntas com gabarito): 2 corta o ruido de 55 para 12 e mantem 10
     // respostas uteis; 1 mantem 17 uteis com 35 de ruido; 0 desliga. llama 8B nao sabe recusar sozinho.
     minOverlap: num('MEETLY_ANSWER_MIN_OVERLAP', 2, 0, 5),
   },
@@ -150,13 +150,13 @@ export const config = {
     // Falas ja analisadas que vao junto so para dar contexto (o ciclo manda as novas).
     overlapSegments: num('MEETLY_INSIGHT_OVERLAP', 4, 0, 30),
     // "Decisoes" so com linguagem de decisao: ajuda o llama (38% -> 62-100% certas), tira decisao
-    // certa do gemma4 (0.2.9). Padrao: ligado, exceto com gemma.
+    // certa do gemma4 (AGE-5437, 0.2.9). Padrao: ligado, exceto com gemma.
     decisionCue: process.env.MEETLY_DECISION_CUE ? bool('MEETLY_DECISION_CUE', true) : !/gemma/i.test(process.env.MEETLY_MODEL || ''),
     maxTokens: num('MEETLY_INSIGHT_MAX_TOKENS', 900, 1, 2048),
     maxBriefingsPerCycle: num('MEETLY_INSIGHT_MAX_BRIEFINGS', 2, 1, 2),
     kbSnippets: num('MEETLY_INSIGHT_KB_SNIPPETS', 4, 1, 12),
     // Cartao de assunto: frase escolhida (com titulo e nome da nota) divide >= min(N, palavras do
-    // rotulo) com o assunto; 0 desliga. Gabarito 0.2.7 (24 cartoes x 2): com 2, 62-68% dos
+    // rotulo) com o assunto; 0 desliga. Gabarito 0.2.7 (AGE-5437, 24 cartoes x 2): com 2, 62-68% dos
     // itens uteis e nenhum cartao em assunto sem base; com 1, 36-39% e 17 dos 24 cartoes sem base mostram frase.
     cardMinOverlap: num('MEETLY_CARD_MIN_OVERLAP', 2, 0, 5),
   },
@@ -173,6 +173,12 @@ export const config = {
     // Cache KV da pista (0.2.10): q8_0 por padrao; f16 volta ao cache cheio da 0.2.9.
     kvCacheType: ['f16', 'q8_0', 'q4_0'].includes(process.env.MEETLY_LLM_LANE_KV) ? process.env.MEETLY_LLM_LANE_KV : 'q8_0',
     pidFile: join(tmpdir(), 'deixa-llm-lane.pid'),
+  },
+
+  // Resumo final de reuniao encerrada (AGE-5667): so pela pista local; automatico nasce desligado.
+  summary: {
+    auto: bool('MEETLY_SUMMARY_AUTO', false),
+    minLines: num('MEETLY_SUMMARY_MIN_LINES', 8, 1, 2000),
   },
 
   // Motor remoto opcional (opt-in por sessao publica): DeepSeek V4 Flash.

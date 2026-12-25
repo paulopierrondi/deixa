@@ -9,11 +9,15 @@ export class Preferences {
     if (!file) return;
     try {
       const saved = JSON.parse(readFileSync(file, 'utf8'));
-      if (typeof saved?.autopilot === 'boolean') this.values = { autopilot: saved.autopilot };
+      const flags = ['autopilot', 'summaryAuto'].filter(name => typeof saved?.[name] === 'boolean');
+      this.values = Object.fromEntries(flags.map(name => [name, saved[name]]));
     } catch { /* primeiro uso ou arquivo ilegivel: vale o padrao, desligado */ }
   }
 
   get autopilot() { return this.values.autopilot === true; }
+
+  /** undefined = nunca escolheu: vale a configuracao. */
+  get summaryAuto() { return this.values.summaryAuto; }
 
   /** @returns {boolean} false quando a escolha vale so ate fechar o app */
   set(name, value) {

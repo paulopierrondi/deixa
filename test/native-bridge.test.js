@@ -13,7 +13,7 @@ test('ponte nativa só aceita tipos da lista, do quadro principal e da origem lo
   assert.match(swift, /origin\.host == address\.host/);
   assert.match(swift, /origin\.port == address\.port/);
   const tipos = [...swift.matchAll(/^\s+case "(\w+)"/gm)].map((m) => m[1]).sort();
-  assert.deepEqual(tipos, ['copy', 'copyImage', 'openKnowledgeFolder', 'openSettings', 'openVisualWindow', 'setLocale', 'state']);
+  assert.deepEqual(tipos, ['copy', 'copyImage', 'notifySummary', 'openKnowledgeFolder', 'openSettings', 'openVisualWindow', 'setLocale', 'state']);
   assert.match(swift, /default: break/);
   // Painéis de Ajustes são URLs fixas, nunca montadas com texto da página.
   assert.match(swift, /"screen": "Privacy_ScreenCapture", "microphone": "Privacy_Microphone"/);
@@ -85,4 +85,19 @@ test('janela abre em 1280x820 com posição lembrada e mínimo 375x480', () => {
   assert.match(swift, /width: 1280, height: 820/);
   assert.match(swift, /setFrameAutosaveName\("DeixaMain"\)/);
   assert.match(swift, /minSize = NSSize\(width: 375, height: 480\)/);
+});
+
+test('notificação nativa de resumo pronto não rouba foco ao entregar e abre Revisão só ao clicar (AGE-5667 / T6)', () => {
+  assert.match(swift, /import UserNotifications/);
+  assert.match(swift, /UNUserNotificationCenterDelegate/);
+  assert.match(swift, /case "notifySummary":/);
+  const postFn = swift.slice(swift.indexOf('private func postSummaryNotification'), swift.indexOf('func userNotificationCenter(_ center'));
+  assert.ok(postFn.length > 80, 'postSummaryNotification presente');
+  assert.match(postFn, /guard !\(NSApp\.isActive && window\.isVisible && !window\.isMiniaturized\)/);
+  assert.doesNotMatch(postFn, /NSApp\.activate/, 'entregar notificação nunca pode roubar foco');
+  assert.match(postFn, /prefix\(80\)/);
+  assert.match(postFn, /prefix\(160\)/);
+  assert.match(swift, /deixa:open-review/);
+  assert.match(ler('web/review-screen.js'), /addEventListener\('deixa:open-review'/);
+  assert.match(ler('web/review-screen.js'), /bridge\.send\('notifySummary'/);
 });

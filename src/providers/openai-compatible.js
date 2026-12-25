@@ -41,7 +41,7 @@ export class OpenAICompatibleProvider {
   /**
    * Chamada sem streaming, usada pelas analises estruturadas.
    * @param {{system: string, user: string}} prompt
-   * @param {{json?: boolean, maxTokens?: number}} [options]
+   * @param {{json?: boolean, maxTokens?: number, signal?: AbortSignal, timeoutMs?: number, temperature?: number, seed?: number}} [options]
    */
   async complete(prompt, options = {}) {
     const body = this.#body(prompt);
@@ -49,12 +49,15 @@ export class OpenAICompatibleProvider {
     delete body.stream_options;
     body[this.config.tokenParam] = this.#tokenBudget(options.maxTokens);
     if (options.json) body.response_format = { type: 'json_object' };
+    if (Number.isFinite(options.temperature)) body.temperature = options.temperature;
+    if (Number.isFinite(options.seed)) body.seed = options.seed;
 
     const response = await this.request({
       method: 'POST',
       headers: this.#headers(),
       body: JSON.stringify(body),
       signal: options.signal,
+      timeoutMs: options.timeoutMs,
     });
     if (!response.ok) {
       await response.body?.cancel();
@@ -64,13 +67,14 @@ export class OpenAICompatibleProvider {
     return {
       text: payload.choices?.[0]?.message?.content ?? '',
       usage: readUsage(payload.usage ?? {}),
+      finishReason: payload.choices?.[0]?.finish_reason ?? null,
     };
   }
 
-  async request(options) {
+  async request({ timeoutMs, ...options }) {
     const url = this.policy.assert('llm', `${this.config.baseUrl.replace(/\/$/, '')}/chat/completions`);
     if (url.protocol === 'http:' && this.config.apiKeyEnv) throw new Error('Credenciais remotas não podem ir para serviço local.');
-    return boundedResponse(await this.fetchImpl(url, { ...options, redirect: 'error', signal: networkSignal(options.signal) }));
+    return boundedResponse(await this.fetchImpl(url, { ...options, redirect: 'error', signal: networkSignal(options.signal, timeoutMs) }));
   }
 
   #body(prompt) {

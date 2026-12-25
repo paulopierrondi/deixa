@@ -686,7 +686,7 @@ export class InsightEngine extends EventEmitter {
  * (numeracao de `buildInsightPrompt`). Modelo local costuma escrever texto depois do ID
  * (medido em AGE-5437): vale o ID, e a tela mostra a fala original, nunca esse texto.
  */
-function pointedSegment(raw, snippets) {
+export function pointedSegment(raw, snippets) {
   const value = raw && typeof raw === 'object' ? raw.id ?? raw.text : raw;
   const text = String(value ?? '');
   const match = /^\s*G\s?(\d{1,3})\b/i.exec(text) ?? /^\s*(\d{1,3})\s*$/.exec(text);

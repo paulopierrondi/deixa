@@ -43,6 +43,15 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
+## What's New in v0.7.0 — Post-Call Cited Summary, Review Screen & Non-Intrusive Notification
+
+Built for reliable post-call follow-through without sending a single word to the cloud (`835+` tests passing on Node 22 LTS & 26, zero `innerHTML`, zero horizontal overflow from `375 px` to `1440 px`):
+
+- **100% Local Map-Reduce Summary (`laneOnly`, `OLLAMA_NO_CLOUD=1`):** summarizes the full meeting transcript strictly on the dedicated local Ollama lane (even when live Radar was turned off), automatically yielding the GPU to new live calls or interactive questions (`summary.hold()`) and resuming cleanly afterward. Never writes audio or transcript to disk.
+- **Cited Decisions, Commitments & Open Questions:** every extracted item cites its exact `+mm:ss` timestamp and source turn (`92.4%` precision, `0` ungrounded items, `0` false positives across `120` neutral turns). Never invents an owner when no person was named.
+- **Dedicated Review Screen (`⌘⇧R` / `#review-dialog`):** browse all meetings from the current session on the left, review the cited summary on the right, click any `+mm:ss` timestamp to open the transcript side-by-side scrolled directly to the source turn (marking unread turns clearly), edit text/owner/due inline, flag `Wrong`/`Undo`, `Delete`/`Restore`, complete a quick zero-PII `Missed items (0 / 1 / 2+)` check, and export corrected Markdown minutes.
+- **Opt-In Auto-Summarize & Non-Intrusive macOS Notification:** `Auto-summarize` starts **OFF** by default (persisted as a boolean only in `preferences.json`). When a summary finishes while Deixa is in the background, a quiet macOS notification displays counts only (never raw speech or names) without stealing focus (`NSApp.activate` is never called on delivery); clicking it brings Deixa forward directly on that meeting's Review view.
+
 ## What's New in v0.6.0 — Complete Cockpit UX Redesign, Instant Bilingual UI & SVG Stage
 
 Redesigned across 33 virtual & live-audio meeting simulation cycles and hardened by a full security, accessibility, SVG, and responsive QA audit (`687` tests passing on Node 22 LTS & 26, zero WCAG contrast failures, zero horizontal overflow from `375 px` to `1440 px`):

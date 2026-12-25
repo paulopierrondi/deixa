@@ -20,6 +20,13 @@ test('buildDemoSession gera call sintética bilíngue sem PII nem <script> no SV
     assert.ok(demo.answer.sources.length >= 1, locale);
     assert.match(demo.visual.svgDark, /^<svg[\s\S]*<\/svg>$/);
     assert.doesNotMatch(demo.visual.svgDark, /<script/i);
+    const lines = new Map(demo.transcript.map(line => [line.id, line]));
+    assert.deepEqual(demo.summary.items.map(item => item.kind), ['decision', 'commitment', 'question'], locale);
+    for (const item of demo.summary.items) assert.equal(lines.get(item.source.id)?.text, item.original, locale);
+    assert.equal(demo.summary.items.at(-1).source.id, demo.transcript.at(-1).id);
+    assert.ok(demo.transcript[5].text.includes(demo.summary.items[1].due), locale);
+    assert.ok(demo.summary.overview.length >= 1 && demo.summary.overview.every(sentence => sentence.origin === 'template'));
+    assert.deepEqual([demo.summary.read, demo.summary.total, demo.summary.model], [demo.transcript.length, demo.transcript.length, null]);
   }
 });
 

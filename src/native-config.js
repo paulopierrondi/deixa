@@ -5,7 +5,7 @@ export function nativeEnvironment(home, resources = '') {
     MEETLY_PORT: '5289',
     MEETLY_NATIVE: '1',
     MEETLY_PROVIDER: 'ollama',
-    // 0.2.9: gemma4 na pista dedicada. Gabarito: Radar 87% certo e 69/85 do gabarito
+    // 0.2.9 (AGE-5437): gemma4 na pista dedicada. Gabarito: Radar 87% certo e 69/85 do gabarito
     // (llama: 53-62% e 48-50), chat 56/76 (llama 51-52). Custo: 7,7 GB e ciclo do Radar de ~13 s.
     MEETLY_MODEL: 'gemma4:12b-it-qat',
     MEETLY_LLM_LANE: '1',
@@ -25,9 +25,11 @@ export function nativeEnvironment(home, resources = '') {
     MEETLY_TRANSCRIPT_STEP: '40',
     MEETLY_INSIGHTS: '0',
     MEETLY_AUTO_ANSWER: '0',
+    // Resumo automatico ao parar: so vira '1' depois do portao de qualidade do dono (AGE-5667).
+    MEETLY_SUMMARY_AUTO: '0',
     // Portugues fixo deixa cada trecho ~2x mais rapido que auto, com o mesmo erro; termos em ingles seguem certos.
     MEETLY_LANGUAGE: 'interface',
-    // 0.2.10: o bundle leva o turbo em q8_0 (gerado no build a partir do fp16 conferido).
+    // 0.2.10 (AGE-5437): o bundle leva o turbo em q8_0 (gerado no build a partir do fp16 conferido).
     // 40 clipes: 1,19 GB (era 1,94), mesma velocidade, 35/42 termos de dominio (era 36/42), controle 0%.
     MEETLY_WHISPER_MODEL: resources ? join(resources, 'models/ggml-large-v3-turbo-q8_0.bin') : join(home, '.cache/whisper/ggml-large-v3-turbo.bin'),
     ...(resources ? {
