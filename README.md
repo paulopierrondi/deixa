@@ -30,7 +30,7 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 **Deixa flips the model (2025–2026 competitive benchmark):**
 
-| Capability | Notion AI Meeting Notes | Crono | Plaud Desktop / Note | Granola / Hyprnote / Meetily | **Deixa v0.8.0 (MIT OSS)** |
+| Capability | Notion AI Meeting Notes | Crono | Plaud Desktop / Note | Granola / Hyprnote / Meetily | **Deixa v0.8.1 (MIT OSS)** |
 | --- | --- | --- | --- | --- | --- |
 | Bot-free native audio capture | Yes (system + mic) | Cloud integrations | Yes (desktop / hardware) | Yes (macOS) | **Yes (macOS ScreenCaptureKit + mic, zero bot)** |
 | Audio & transcript storage | Vendor cloud | Vendor cloud | Cloud / credit-gated | Local or cloud | **RAM-only & ephemeral (zero disk by default)** |
@@ -43,7 +43,7 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
-## What's New in v0.8.0 — Fast Assertive Client Replies, Local Translations & Eco Resource Governor
+## What's New in v0.8.1 — Fast Assertive Client Replies, Local Translations & Eco Resource Governor
 
 Designed to combine the strongest workflow ideas from **Notion** (bot-free hybrid context), **Crono** (instant client intent & assertive sales replies), and **Plaud** (real-time `★` moment highlights & multilingual translation) — rebuilt **100% open source, RAM-only, and engineered not to crush your Mac**:
 

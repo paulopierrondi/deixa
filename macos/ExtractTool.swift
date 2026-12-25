@@ -1,7 +1,9 @@
 import Foundation
 import ImageIO
 import PDFKit
+#if canImport(Translation) && compiler(>=6.2)
 import Translation
+#endif
 import Vision
 
 // Helper local offline da Deixa: extrai texto de prints (Apple Vision OCR), PDFs (PDFKit)
@@ -60,6 +62,7 @@ func translateLocal(_ srcCode: String, _ tgtCode: String, _ path: String) -> Nev
     let text = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(8_000))
     if text.isEmpty { emitTranslation("") }
 
+    #if canImport(Translation) && compiler(>=6.2)
     if #available(macOS 26.0, *) {
         let srcLang = Locale.Language(identifier: mapLang(srcCode))
         let tgtLang = Locale.Language(identifier: mapLang(tgtCode))
@@ -87,6 +90,9 @@ func translateLocal(_ srcCode: String, _ tgtCode: String, _ path: String) -> Nev
     } else {
         fail("Apple Translation requer macOS 26+.", code: "unsupported_os", status: 2)
     }
+    #else
+    fail("Apple Translation requer SDK/macOS 26+.", code: "unsupported_os", status: 2)
+    #endif
 }
 
 func extractPdf(_ path: String) {
