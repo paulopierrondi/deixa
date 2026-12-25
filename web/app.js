@@ -1,21 +1,32 @@
 import {
-  ASK_SHORTCUT_HINT, AGENT_INCLUDE_KEYS, AGENT_STORAGE_KEY, CONTEXT_VISIBLE, actionTagLabel, agentButtonView, agentChoices, agentChoicesSignature, dropRetractedContext, engineTagLabel, formatClock, isPreviewCurrent, agentErrorView, agentFormKey, agentIncludeView, agentPayload, agentPreviewButtonView, agentPreviewNotes, agentPrimaryView, agentSuccessText, clampMinutes, egressWarning, instructionCounter, isAgentShortcut, NEW_MEETING_CONFIRM, RADAR_NOTE_MS, addToast, anchoredScrollTop, answerOutcome, asrStalledAlert, collapseLabel, connectionAlert, contextItemView, contextMoreLabel, contextSectionView, mergeContextItems,
-  createBridge, copyText, answerPlaceholder, answerWaitLabel, briefFormView, errorMessage, exportMark, exportView, featureView, footerLine, reloadMessage,
+  ASK_SHORTCUT_HINT, AGENT_INCLUDE_KEYS, AGENT_STORAGE_KEY, CONTEXT_VISIBLE, actionTagLabel, activeSwitchesCount, agentButtonView, agentChoices, agentChoicesSignature, dropRetractedContext, engineTagLabel, formatClock, formatElapsedTimer, formatPanelTabLabels, isFocusAskKey, isPreviewCurrent, isShortcutsKey, agentErrorView, agentFormKey, agentIncludeView, agentPayload, agentPreviewButtonView, agentPreviewNotes, agentPrimaryView, agentSuccessText, clampMinutes, egressWarning, instructionCounter, isAgentShortcut, NEW_MEETING_CONFIRM, RADAR_NOTE_MS, addToast, anchoredScrollTop, answerOutcome, asrStalledAlert, collapseLabel, connectionAlert, contextItemView, contextMoreLabel, contextSectionView, mergeContextItems,
+  createBridge, copyText, answerPlaceholder, answerWaitLabel, briefFormView, errorMessage, exportMark, exportView, featureView, footerLine, panelViewShortcut, reloadMessage,
   ignoreToggle, insightsSummary, createDownloadLedger, unsavedEntries, isNearEnd, isReview, kbEmptyView, nativeState, needsStartConfirm, previousAnswer, pruneToasts, radarMetaLine,
   radarPlaceholders, resumeLabel, saveBaseView, saveErrorMessage, savedMessage, shortcutAction, showNewCardNotice, splitAnswer, statusLine, stripCitations, toggleView, transcriptEmptyText, answerDoneLabel,
 } from './meeting-ui.js';
 import { initDeixaFeatures } from './features-ui.js';
 import {
-  EN_SNIPPETS, applyDomLocale, formatActionTagUi, formatAnswerDoneUi, formatAnswerPlaceholderUi,
-  formatArchiveUi, formatEraseConfirmUi, formatAutopilotUi, formatPilotConfirmUi, formatPilotNoticeUi, formatCollapseUi, formatContextSectionUi, formatExportHintsUi, formatFooterUi,
+  EN_SNIPPETS, applyDomLocale, formatActionTagUi, formatAgentButtonTitleUi, formatAgentNotesUi, formatAgentPersistenceUi, formatAgentPreviewBtnUi, formatAgentPrimaryUi,
+  formatAnswerDoneUi, formatAnswerOutcomeUi, formatAnswerPlaceholderUi, formatAnswerWaitUi,
+  formatArchiveUi, formatAsrStalledUi, formatContextItemUi, formatContextMoreUi, formatEgressWarningUi, formatEngineTagUi,
+  formatEraseConfirmUi, formatAutopilotUi, formatHeaderMoreUi, formatPilotConfirmUi, formatPilotNoticeUi,
+  formatCollapseUi, formatContextSectionUi, formatExportHintsUi, formatFooterUi,
   formatInsightGroupsUi, formatInsightsSummaryUi, formatKbEmptyUi, formatOwnerUi, formatRadarMetaUi,
   formatRadarPlaceholdersUi, formatResumeUi, formatSaveBaseUi, formatStatusUi, formatToggleUi, formatTranscriptLeftOutUi,
-  formatTranscriptEmptyUi, formatWhoUi, normalizeUiLocale,
+  formatTranscriptEmptyUi, formatWhoUi, normalizeUiLocale, reLocalizeDynamicNodes,
 } from './i18n.js';
 
 const bridge = createBridge();
 
 const elements = {
+  header: document.querySelector('header'),
+  headerMore: document.getElementById('header-more'),
+  callTimer: document.getElementById('call-timer'),
+  panelTabs: document.getElementById('panel-tabs'),
+  shortcutsOpen: document.getElementById('shortcuts-open'),
+  shortcutsDialog: document.getElementById('shortcuts-dialog'),
+  shortcutsClose: document.getElementById('shortcuts-close'),
+  answerStop: document.getElementById('answer-stop'),
   toggle: document.getElementById('toggle'),
   cancelPrepare: document.getElementById('cancel-prepare'),
   alerts: document.getElementById('alerts'),
@@ -91,6 +102,7 @@ let lastArchiveKey = '';
 const savedMarks = new Map();
 const downloads = createDownloadLedger();
 let activeAnswerId = null;
+let activeSessionId = null;
 let answerBody = null;
 let answerRaw = '';
 const TOGGLE_SETTLE_MS = 4000;
@@ -110,6 +122,12 @@ let lastPilotMessage = '';
 let lastQuestion = '';
 let asrRestarting = false;
 let answerTimer = null;
+let callStartedClientAt = 0;
+let callClockTimer = null;
+let settingsOpen = false;
+let panelView = 'all';
+let answerUnread = false;
+let shortcutsOpener = null;
 let previousBox = null;
 let briefPending = false;
 let briefError = '';
@@ -235,15 +253,33 @@ function syncStateAlerts(state) {
   if (state.phase === 'preparing') clearAlert('capture');
   const stalled = asrStalledAlert(state);
   if (!stalled) { clearAlert('asr'); return; }
-  setAlert('asr', { message: stalled, tone: 'error', actions: [{ label: asrRestarting ? 'Reiniciando…' : 'Reiniciar transcrição',
+  const copy = formatAsrStalledUi(stalled, asrRestarting, uiLocale);
+  setAlert('asr', { message: copy.message, tone: 'error', actions: [{ label: copy.action,
     disabled: asrRestarting, run: restartAsr }] });
+}
+
+function setAnswerStreaming(on) {
+  elements.answer.classList.toggle('streaming', on);
+  if (elements.answerStop) {
+    elements.answerStop.hidden = !on;
+    elements.answerStop.disabled = false;
+  }
+}
+
+function clearAnswerMeta() {
+  elements.answerMeta.textContent = '';
+  elements.answerMeta.title = '';
+  delete elements.answerMeta.dataset.i18nRole;
+  delete elements.answerMeta.dataset.elapsedSec;
+  delete elements.answerMeta.dataset.metaPt;
 }
 
 /** Uma resposta que ficou "gerando" sem o servidor responder mais não pode travar a tela. */
 function closeStaleAnswer(state) {
   if (state.answering || !activeAnswerId || !elements.answer.classList.contains('streaming')) return;
-  elements.answer.classList.remove('streaming');
-  elements.answerMeta.textContent = 'interrompida';
+  setAnswerStreaming(false);
+  clearAnswerMeta();
+  elements.answerMeta.textContent = isEn() ? 'interrupted' : 'interrompida';
   stopAnswerTimer();
   activeAnswerId = null;
 }
@@ -306,23 +342,89 @@ function renderKbEmpty(state) {
   elements.kbOpen.hidden = !bridge.available;
 }
 
+function renderHeaderMore() {
+  if (!elements.headerMore || !elements.header) return;
+  elements.header.classList.toggle('settings-open', settingsOpen);
+  elements.headerMore.setAttribute('aria-expanded', String(settingsOpen));
+  elements.headerMore.textContent = formatHeaderMoreUi(activeSwitchesCount(lastState), settingsOpen, uiLocale);
+}
+
+function syncPanelTabs() {
+  if (!elements.panelTabs) return;
+  const turns = elements.transcript.querySelectorAll('.line:not(.draft)').length;
+  const ins = lastState?.insights ?? {};
+  const produced = ['decisions', 'commitments', 'openQuestions', 'risks']
+    .reduce((sum, k) => sum + (ins[k]?.length ?? 0), 0);
+  const radarCount = produced + briefingCount;
+  const labels = formatPanelTabLabels({ turns, hasUnreadAnswer: answerUnread, radarCount }, uiLocale);
+  for (const btn of elements.panelTabs.querySelectorAll('[data-panel-view]')) {
+    const view = btn.dataset.panelView;
+    btn.setAttribute('aria-pressed', String(view === panelView));
+    if (labels[view]) btn.textContent = labels[view];
+    btn.classList.toggle('has-unread', view === 'answer' && answerUnread);
+  }
+}
+
+function setPanelView(next) {
+  const prev = panelView;
+  panelView = ['all', 'transcript', 'answer', 'radar'].includes(next) ? next : 'all';
+  if (panelView === 'all' || panelView === 'answer') answerUnread = false;
+  if (document.body?.dataset) document.body.dataset.panelView = panelView;
+  if (panelView !== 'all' && panelView !== prev && window.matchMedia?.('(max-width: 900px)').matches) window.scrollTo?.(0, 0);
+  syncPanelTabs();
+}
+
+function syncCallTimer(state) {
+  if (!elements.callTimer) return;
+  const live = Boolean(state?.capturing);
+  elements.callTimer.hidden = !live;
+  if (!live) {
+    clearInterval(callClockTimer);
+    callClockTimer = null;
+    callStartedClientAt = 0;
+    return;
+  }
+  const anchor = callStartedClientAt || Number(state?.startedAt) || Date.now();
+  if (!callStartedClientAt) callStartedClientAt = anchor;
+  const tick = () => {
+    elements.callTimer.textContent = formatElapsedTimer(callStartedClientAt, Date.now());
+  };
+  tick();
+  if (!callClockTimer) callClockTimer = setInterval(tick, 1000);
+}
+
 function syncLocale(nextRaw) {
   const next = normalizeUiLocale(nextRaw);
   if (next === uiLocale) return;
   uiLocale = next;
   applyDomLocale(document, uiLocale);
   for (const line of elements.transcript.querySelectorAll('.line')) {
-    const who = line.querySelector('.who');
-    if (who) who.textContent = formatWhoUi(line.classList.contains('me') ? 'me' : 'remote', uiLocale);
+    const label = line.querySelector('.who-label') ?? line.querySelector('.who');
+    if (label) label.textContent = formatWhoUi(line.classList.contains('me') ? 'me' : 'remote', uiLocale);
   }
+  if (!elements.autoscroll.checked) elements.resumeFollow.textContent = formatResumeUi(unread, resumeLabel(unread), uiLocale);
+  renderHeaderMore();
+  syncPanelTabs();
   syncCollapse();
+  syncExports();
+  renderAgentChrome();
+  reLocalizeDynamicNodes(document, uiLocale);
+  contextNodes.clear();
+  renderContext();
+  if (lastState) {
+    syncStateAlerts(lastState);
+    if (agentEls.dialog.open) { renderAgentChoices(agentSelected()); applyIncludeView(false); renderPreview(); renderAgentActions(); }
+  }
   if (lastState?.insights) renderInsights(lastState.insights);
+  features?.onLocaleChange?.(uiLocale);
 }
 
 function renderStatus(state) {
+  if (activeSessionId && state.sessionId && state.sessionId !== activeSessionId) resetSessionView(state.sessionId);
+  else if (state.sessionId) activeSessionId = state.sessionId;
   if (capturing && !state.capturing) stoppedAt = performance.now();
-  if (state.locale) syncLocale(state.locale);
   lastState = state;
+  if (state.locale) syncLocale(state.locale);
   capturing = state.capturing;
   elements.reviewBanner.hidden = !isReview(state);
   syncNative(state);
@@ -337,6 +439,8 @@ function renderStatus(state) {
   syncTranscriptEmpty();
   renderControls(state);
   elements.liveDot.classList.toggle('live', capturing);
+  syncCallTimer(state);
+  renderHeaderMore();
   elements.status.textContent = formatStatusUi(state, statusLine(state), uiLocale);
   elements.status.title = elements.status.textContent;
   syncStateAlerts(state);
@@ -351,6 +455,7 @@ function renderStatus(state) {
   renderRadarPlaceholders(state);
   elements.configLine.textContent = formatFooterUi(state, footerLine(state), uiLocale);
   renderSave();
+  syncPanelTabs();
   features?.onStatus(state);
 }
 
@@ -408,7 +513,10 @@ function showPartial(partial) {
     draft.setAttribute('aria-hidden', 'true');
     const who = document.createElement('span');
     who.className = 'who';
-    who.textContent = formatWhoUi(partial.speaker, uiLocale);
+    const whoLabel = document.createElement('span');
+    whoLabel.className = 'who-label';
+    whoLabel.textContent = formatWhoUi(partial.speaker, uiLocale);
+    who.append(whoLabel);
     const text = document.createElement('span');
     text.className = 'text';
     draft.append(who, text);
@@ -450,13 +558,48 @@ function retractLines(ids) {
       if (line.dataset.id !== id) continue;
       // Fala retratada que ainda contava como "nova" sai também do contador de [Ir para recentes].
       if (line.dataset.unread && unread > 0) unread -= 1;
+      while (line.nextElementSibling?.classList.contains('att-inline')) line.nextElementSibling.remove();
       line.remove();
     }
     transcriptIds.delete(id);
+    features?.dropLineId?.(id);
   }
-  if (!elements.autoscroll.checked) elements.resumeFollow.textContent = resumeLabel(unread);
+  if (!elements.autoscroll.checked) elements.resumeFollow.textContent = formatResumeUi(unread, resumeLabel(unread), uiLocale);
+  features?.syncFilterCounts?.();
+  syncPanelTabs();
   syncTranscriptEmpty();
 }
+let transcriptSyncQueued = false;
+let transcriptSyncRaf = 0;
+function scheduleTranscriptSync() {
+  if (transcriptSyncQueued) return;
+  transcriptSyncQueued = true;
+  transcriptSyncRaf = requestAnimationFrame(() => {
+    transcriptSyncQueued = false;
+    transcriptSyncRaf = 0;
+    features?.syncFilterCounts?.();
+    syncPanelTabs();
+    if (elements.autoscroll.checked) elements.transcript.scrollTop = elements.transcript.scrollHeight;
+  });
+}
+
+function pruneTranscriptHead() {
+  const old = elements.transcript.querySelector('.line:not(.draft)');
+  if (!old) return;
+  const beforeH = elements.autoscroll.checked ? 0 : elements.transcript.scrollHeight;
+  const oldId = old.dataset.id;
+  if (old.dataset.unread && unread > 0) unread -= 1;
+  while (old.nextElementSibling?.classList.contains('att-inline')) old.nextElementSibling.remove();
+  old.remove();
+  if (oldId) { transcriptIds.delete(oldId); features?.dropLineId?.(oldId); }
+  else transcriptIds.delete(transcriptIds.values().next().value);
+  if (!elements.autoscroll.checked) {
+    const delta = beforeH - elements.transcript.scrollHeight;
+    if (delta > 0) elements.transcript.scrollTop = Math.max(0, elements.transcript.scrollTop - delta);
+    elements.resumeFollow.textContent = formatResumeUi(unread, resumeLabel(unread), uiLocale);
+  }
+}
+
 function addTranscript(entry) {
   if (transcriptIds.has(entry.id)) return;
   transcriptIds.add(entry.id);
@@ -473,7 +616,10 @@ function addTranscript(entry) {
   line.dataset.id = entry.id;
   const who = document.createElement('span');
   who.className = 'who';
-  who.textContent = formatWhoUi(entry.speaker, uiLocale);
+  const whoLabel = document.createElement('span');
+  whoLabel.className = 'who-label';
+  whoLabel.textContent = formatWhoUi(entry.speaker, uiLocale);
+  who.append(whoLabel);
   const text = document.createElement('span');
   text.className = 'text';
   text.textContent = entry.text;
@@ -481,18 +627,13 @@ function addTranscript(entry) {
   elements.transcript.append(line);
   keepDraftsLast();
   features?.enhanceTranscriptLine(line, entry);
-  const lines = elements.transcript.querySelectorAll('.line:not(.draft)');
-  if (lines.length > 2000) {
-    lines[0].remove();
-    transcriptIds.delete(transcriptIds.values().next().value);
-  }
-  if (elements.autoscroll.checked) {
-    elements.transcript.scrollTop = elements.transcript.scrollHeight;
-  } else {
+  if (transcriptIds.size > 2000) pruneTranscriptHead();
+  if (!elements.autoscroll.checked) {
     unread += 1;
     line.dataset.unread = '1';
-    elements.resumeFollow.textContent = resumeLabel(unread);
+    elements.resumeFollow.textContent = formatResumeUi(unread, resumeLabel(unread), uiLocale);
   }
+  scheduleTranscriptSync();
 }
 
 elements.autopilot.addEventListener('click', async () => {
@@ -511,15 +652,16 @@ elements.copyTranscript.addEventListener('click', async () => {
     if (!response.ok) throw new Error('falha');
     const { sessionId, transcript } = await response.json();
     const text = transcript.map((entry) => `${formatWhoUi(entry.speaker, uiLocale)}: ${entry.text}`).join('\n');
-    if (!text) { notify({ level: 'info', message: 'Ainda não há transcrição para copiar.' }); return; }
+    if (!text) { notify({ level: 'info', message: isEn() ? 'No transcript to copy yet.' : 'Ainda não há transcrição para copiar.' }); return; }
     await copyText(text, { bridge, clipboard: navigator.clipboard });
     if (sessionId === mark?.sessionId) applyMark(mark);
-    notify({ level: 'info', message: 'Transcrição copiada.' });
-  } catch { notify({ level: 'error', message: 'Não foi possível copiar. Tente de novo.' }); }
+    notify({ level: 'info', message: isEn() ? 'Transcript copied.' : 'Transcrição copiada.' });
+  } catch { notify({ level: 'error', message: isEn() ? 'Could not copy. Please try again.' : 'Não foi possível copiar. Tente de novo.' }); }
 });
 
 /** Copia sem o enfeite: o texto que ele FALA, nao o selo nem o rotulo da tela. */
 async function copiar(texto, botao, rotulo) {
+  const restaurar = typeof rotulo === 'function' ? rotulo : () => rotulo;
   let copiado = false;
   try {
     await copyText(texto, { bridge, clipboard: navigator.clipboard });
@@ -530,7 +672,7 @@ async function copiar(texto, botao, rotulo) {
   } catch {
     notify({ level: 'error', message: isEn() ? 'Could not copy to clipboard.' : 'Não foi possível copiar.' });
   }
-  setTimeout(() => { botao.textContent = rotulo; }, 1400);
+  setTimeout(() => { botao.textContent = restaurar(); }, 1400);
   return copiado;
 }
 
@@ -538,21 +680,21 @@ elements.copyAnswer.addEventListener('click', () => {
   const body = elements.answer.querySelector('.body');
   // Copia o que ele FALA: sem as marcas [arquivo.md], que continuam na ata.
   const texto = stripCitations(body?.dataset.full || body?.textContent || '');
-  if (!texto) { notify({ level: 'info', message: 'Ainda não há resposta para copiar.' }); return; }
-  void copiar(texto, elements.copyAnswer, 'copiar');
+  if (!texto) { notify({ level: 'info', message: isEn() ? 'No answer to copy yet.' : 'Ainda não há resposta para copiar.' }); return; }
+  void copiar(texto, elements.copyAnswer, () => (isEn() ? EN_SNIPPETS.copy : 'copiar'));
 });
 
 // A ata e montada pelo servidor em memoria e so sai por pedido explicito aqui.
 async function copiarAta(botao, rotulo) {
-  if (botao.getAttribute('aria-disabled') === 'true') { notify({ level: 'info', message: EXPORT_HINTS.minutes }); return; }
+  if (botao.getAttribute('aria-disabled') === 'true') { notify({ level: 'info', message: formatExportHintsUi(uiLocale, EXPORT_HINTS).minutes }); return; }
   try {
     const response = await fetch('/api/ata', { cache: 'no-store' });
     if (!response.ok) throw new Error('falha');
     if (await copiar(await response.text(), botao, rotulo)) notify({ level: 'info', message: transcriptLeftOut() });
-  } catch { notify({ level: 'error', message: 'Não foi possível gerar a ata.' }); }
+  } catch { notify({ level: 'error', message: isEn() ? 'Could not generate minutes.' : 'Não foi possível gerar a ata.' }); }
 }
-elements.copyMinutes.addEventListener('click', () => copiarAta(elements.copyMinutes, 'copiar ata'));
-elements.reviewCopy.addEventListener('click', () => copiarAta(elements.reviewCopy, 'Copiar ata'));
+elements.copyMinutes.addEventListener('click', () => copiarAta(elements.copyMinutes, () => (isEn() ? EN_SNIPPETS.copyMinutes : 'copiar ata')));
+elements.reviewCopy.addEventListener('click', () => copiarAta(elements.reviewCopy, () => (isEn() ? EN_SNIPPETS.reviewCopyMinutes : 'Copiar ata')));
 
 // No app nativo o "Salvar como" avisa quando o arquivo foi gravado; no navegador o clique já basta.
 // Só a ata baixada leva a transcrição: respostas e diagrama nunca marcam a reunião.
@@ -560,7 +702,9 @@ for (const link of [elements.downloadMinutes, elements.reviewDownload, elements.
   link.addEventListener('click', (event) => {
     if (link.getAttribute('aria-disabled') === 'true') {
       event.preventDefault();
-      notify({ level: 'info', message: link === elements.exportAnswers ? EXPORT_HINTS.answers : EXPORT_HINTS.minutes });
+      notify({ level: 'info', message: link === elements.exportAnswers
+        ? (isEn() ? formatExportHintsUi(uiLocale, EXPORT_HINTS).answers : EXPORT_HINTS.answers)
+        : (isEn() ? formatExportHintsUi(uiLocale, EXPORT_HINTS).minutes : EXPORT_HINTS.minutes) });
       return;
     }
     if (link === elements.exportAnswers || !lastState) return;
@@ -603,6 +747,7 @@ elements.collapseCards.addEventListener('click', () => {
   const collapse = list.some((card) => !card.classList.contains('encolhido'));
   for (const card of list) setCollapsed(card, collapse);
   syncCollapse();
+  syncPanelTabs();
 });
 
 // Acompanhar o fim da transcrição vale só perto do fim: rolar para cima pausa, voltar ao fim retoma.
@@ -621,9 +766,18 @@ const EXPORT_HINTS = {
   answer: 'Ainda não há resposta para copiar.',
   minutes: 'Ainda não há o que salvar: a reunião não tem falas, respostas nem cartões.',
 };
+const ALL_EXPORT_HINTS = new Set([
+  ...Object.values(EXPORT_HINTS),
+  ...Object.values(formatExportHintsUi('en', EXPORT_HINTS)),
+]);
 function setAvailable(node, available, hint) {
-  node.dataset.title ??= node.title;
-  node.title = available ? node.dataset.title : hint;
+  const key = isEn() ? 'titleEn' : 'titlePt';
+  if (node.getAttribute('aria-disabled') !== 'true' && node.title && !ALL_EXPORT_HINTS.has(node.title)) {
+    node.dataset[key] = node.title;
+  } else if (!(key in node.dataset)) {
+    node.dataset[key] = ALL_EXPORT_HINTS.has(node.title) ? '' : (node.title || '');
+  }
+  node.title = available ? (node.dataset[key] || '') : hint;
   if (available) node.removeAttribute('aria-disabled');
   else node.setAttribute('aria-disabled', 'true');
 }
@@ -645,6 +799,7 @@ function previewBlock(preview) {
   box.className = 'preview';
   const label = document.createElement('div');
   label.className = 'preview-label';
+  label.dataset.i18nRole = 'preview-now';
   label.textContent = isEn() ? EN_SNIPPETS.previewNow : 'da sua base, agora:';
   box.append(label);
   for (const trecho of preview) {
@@ -671,6 +826,7 @@ function previousBlock({ question, text }) {
   const box = document.createElement('details');
   box.className = 'previous';
   const summary = document.createElement('summary');
+  summary.dataset.i18nRole = 'prev-answer';
   summary.textContent = isEn() ? EN_SNIPPETS.previousAnswer : 'Resposta anterior';
   const body = document.createElement('div');
   body.className = 'previous-body';
@@ -700,12 +856,20 @@ function startAnswer({ id, question, trigger, action, preview, segmentId, segmen
   startedAt = performance.now();
   elements.answer.replaceChildren();
   elements.answer.scrollTop = 0;
-  elements.answer.classList.add('streaming');
+  setAnswerStreaming(true);
+  if (panelView !== 'all' && panelView !== 'answer') answerUnread = true;
+  syncPanelTabs();
+  features?.onAnswerChanged?.();
 
   const heading = document.createElement('div');
   heading.className = 'question';
-  const tag = formatActionTagUi(actionTagLabel(action), uiLocale);
+  const ptTag = actionTagLabel(action);
+  const tag = formatActionTagUi(ptTag, uiLocale);
   const prefix = trigger === 'auto' ? (isEn() ? EN_SNIPPETS.detected : 'Detectado') : (tag || (isEn() ? EN_SNIPPETS.youAsked : 'Você perguntou'));
+  heading.dataset.i18nRole = 'question-head';
+  heading.dataset.question = question;
+  heading.dataset.trigger = trigger || 'manual';
+  if (ptTag) heading.dataset.actionPt = ptTag;
   heading.textContent = `${prefix}: ${question}`;
   heading.title = question;
   answerBadges = document.createElement('div');
@@ -713,6 +877,8 @@ function startAnswer({ id, question, trigger, action, preview, segmentId, segmen
   if (tag) {
     const pill = document.createElement('span');
     pill.className = 'pill';
+    pill.dataset.i18nRole = 'action-tag';
+    pill.dataset.actionPt = ptTag;
     pill.textContent = tag;
     answerBadges.append(pill);
   }
@@ -722,7 +888,7 @@ function startAnswer({ id, question, trigger, action, preview, segmentId, segmen
     jump.type = 'button';
     jump.className = 'ghost';
     jump.textContent = clock;
-    jump.title = 'Ir para a fala na transcrição';
+    jump.title = isEn() ? 'Jump to turn in transcript' : 'Ir para a fala na transcrição';
     jump.addEventListener('click', () => features?.jumpToSegment(segmentId));
     answerBadges.append(jump);
   }
@@ -734,9 +900,10 @@ function startAnswer({ id, question, trigger, action, preview, segmentId, segmen
   previousBox = previous ? previousBlock(previous) : null;
   if (previousBox) elements.answer.append(previousBox);
   stopAnswerTimer();
-  elements.answerMeta.title = '';
-  elements.answerMeta.textContent = answerWaitLabel(0, lastState?.config?.modelState);
-  answerTimer = setInterval(() => { elements.answerMeta.textContent = answerWaitLabel((performance.now() - startedAt) / 1000, lastState?.config?.modelState); }, 1000);
+  clearAnswerMeta();
+  const waitText = (sec) => formatAnswerWaitUi(sec, lastState?.config?.modelState, answerWaitLabel(sec, lastState?.config?.modelState), uiLocale);
+  elements.answerMeta.textContent = waitText(0);
+  answerTimer = setInterval(() => { elements.answerMeta.textContent = waitText((performance.now() - startedAt) / 1000); }, 1000);
 }
 
 function appendDelta(delta) {
@@ -759,17 +926,19 @@ function appendDelta(delta) {
 }
 
 /** Aviso dentro da resposta (modelo fora do ar, tempo esgotado, erro) com [Tentar de novo]. */
-function answerNotice({ tone, message, retry }) {
+function answerNotice({ tone, message, retry }, noticePt = '') {
   const box = document.createElement('div');
   box.className = `notice ${tone === 'error' ? 'error' : 'warn'}`;
   box.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   const text = document.createElement('span');
+  if (noticePt) { text.dataset.i18nRole = 'answer-notice'; text.dataset.noticePt = noticePt; }
   text.textContent = message;
   box.append(text);
   if (retry && lastQuestion) {
     const again = document.createElement('button');
     again.type = 'button';
-    again.textContent = 'Tentar de novo';
+    again.dataset.i18nRole = 'retry';
+    again.textContent = isEn() ? EN_SNIPPETS.retry : 'Tentar de novo';
     again.addEventListener('click', async () => {
       again.disabled = true;
       try { await post('/api/ask', { question: lastQuestion.slice(0, 4000) }); }
@@ -780,40 +949,93 @@ function answerNotice({ tone, message, retry }) {
   return box;
 }
 
+function appendAnswerFooter(sourcesList) {
+  const bar = document.createElement('div');
+  bar.className = 'sources-bar';
+  if (sourcesList?.length) {
+    const sources = document.createElement('div');
+    sources.className = 'sources';
+    const joined = [...new Set(sourcesList)].join(', ');
+    sources.dataset.i18nRole = 'sources';
+    sources.dataset.sources = joined;
+    sources.textContent = `${isEn() ? 'source' : 'base'}: ${joined}`;
+    bar.append(sources);
+  }
+  const follow = document.createElement('button');
+  follow.type = 'button';
+  follow.className = 'ghost';
+  follow.dataset.i18nRole = 'follow-up';
+  follow.textContent = isEn() ? EN_SNIPPETS.followUp : 'Aprofundar…';
+  follow.addEventListener('click', () => {
+    const prefix = isEn() ? 'Dig deeper on: ' : 'Aprofunde: ';
+    if (!elements.askInput.value.trim()) elements.askInput.value = prefix;
+    elements.askInput.focus();
+  });
+  bar.append(follow);
+  appendAnswerPart(bar);
+}
+
+function collapseAnswerPreview(degraded) {
+  const prev = elements.answer.querySelector('.preview');
+  if (!prev) return;
+  if (degraded) { prev.remove(); return; }
+  const items = prev.querySelectorAll('.preview-item').length;
+  const det = document.createElement('details');
+  det.className = 'previous preview-collapsed';
+  const sum = document.createElement('summary');
+  sum.dataset.i18nRole = 'consulted';
+  sum.dataset.count = String(items);
+  sum.textContent = isEn() ? `Consulted notes (${items})` : `Trechos consultados (${items})`;
+  prev.replaceWith(det);
+  det.append(sum, prev);
+}
+
 function endAnswer(payload) {
   if (payload.id !== activeAnswerId) return;
   stopAnswerTimer();
-  elements.answer.classList.remove('streaming');
+  setAnswerStreaming(false);
   activeAnswerId = null;
-  const outcome = answerOutcome(payload);
-  elements.answerMeta.title = '';
-  if (outcome.message) { const notice = answerNotice(outcome); if (answerBody) answerBody.after(notice); else appendAnswerPart(notice); }
+  const rawOutcome = answerOutcome(payload);
+  const outcome = formatAnswerOutcomeUi(rawOutcome, uiLocale);
+  clearAnswerMeta();
+  if (outcome.message) { const notice = answerNotice(outcome, rawOutcome.message || ''); if (answerBody) answerBody.after(notice); else appendAnswerPart(notice); }
   syncExports();
   if (payload.aborted) {
+    if (rawOutcome.meta) { elements.answerMeta.dataset.i18nRole = 'answer-meta-status'; elements.answerMeta.dataset.metaPt = rawOutcome.meta; }
     elements.answerMeta.textContent = outcome.meta;
     return;
   }
+  if (answerBody?.textContent?.trim()) collapseAnswerPreview(Boolean(payload.degraded));
+  if (panelView !== 'all' && panelView !== 'answer') answerUnread = true;
+  syncPanelTabs();
   const elapsedSec = (performance.now() - startedAt) / 1000;
+  elements.answerMeta.dataset.i18nRole = 'answer-done';
+  elements.answerMeta.dataset.elapsedSec = String(elapsedSec);
   elements.answerMeta.textContent = formatAnswerDoneUi(elapsedSec, answerDoneLabel(elapsedSec), uiLocale);
   const output = payload.usage?.output;
-  if (output) elements.answerMeta.title = `${output} tokens de saída${payload.usage.cacheRead ? `, ${payload.usage.cacheRead} reaproveitados` : ''}`;
+  if (output) {
+    elements.answerMeta.title = isEn()
+      ? `${output} output tokens${payload.usage.cacheRead ? `, ${payload.usage.cacheRead} cached` : ''}`
+      : `${output} tokens de saída${payload.usage.cacheRead ? `, ${payload.usage.cacheRead} reaproveitados` : ''}`;
+  }
   if (answerBadges?.isConnected) {
+    const ptEngineTag = engineTagLabel(payload.engine, payload.fallbackReason);
     const eng = document.createElement('span');
     eng.className = payload.engine === 'deepseek' ? 'pill engine-remote' : 'pill';
-    eng.textContent = engineTagLabel(payload.engine, payload.fallbackReason);
+    eng.dataset.i18nRole = 'engine-tag';
+    eng.dataset.engine = payload.engine || 'local';
+    eng.dataset.fallbackReason = payload.fallbackReason || '';
+    eng.dataset.ptLabel = ptEngineTag;
+    eng.textContent = formatEngineTagUi(payload.engine, payload.fallbackReason, ptEngineTag, uiLocale);
     const prov = document.createElement('span');
     prov.className = 'pill';
+    prov.dataset.i18nRole = payload.sources?.length ? 'prov-base' : 'prov-ai';
     prov.textContent = payload.sources?.length
       ? (isEn() ? EN_SNIPPETS.fromBase : 'Da sua base')
       : (isEn() ? EN_SNIPPETS.aiAnalysis : 'Análise IA');
     answerBadges.append(eng, prov);
   }
-  if (payload.sources?.length) {
-    const sources = document.createElement('div');
-    sources.className = 'sources';
-    sources.textContent = `${isEn() ? 'source' : 'base'}: ${[...new Set(payload.sources)].join(', ')}`;
-    appendAnswerPart(sources);
-  }
+  appendAnswerFooter(payload.sources);
 }
 
 const INSIGHT_GROUPS = [
@@ -838,7 +1060,7 @@ function topicChips(topics) {
     chip.type = 'button';
     chip.className = `chip ${topic.kind}`;
     chip.textContent = topic.pinned || topic.focus ? `★ ${topic.label}` : topic.label;
-    chip.title = 'preparar cartão de assunto';
+    chip.title = isEn() ? 'Prepare topic card' : 'preparar cartão de assunto';
     chip.disabled = briefPending;
     chip.addEventListener('click', () => requestBriefing(topic.label));
     wrap.append(chip);
@@ -847,14 +1069,14 @@ function topicChips(topics) {
       pin.type = 'button';
       pin.className = 'ghost chip-action';
       pin.textContent = '★';
-      pin.title = 'Fixar ou desafixar tema no Radar';
+      pin.title = isEn() ? 'Pin or unpin topic in Radar' : 'Fixar ou desafixar tema no Radar';
       pin.setAttribute('aria-pressed', String(Boolean(topic.pinned || topic.focus)));
       pin.addEventListener('click', () => void features?.mutateRadar({ action: 'pin', field: 'topics', id: topic.id }));
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'ghost chip-action';
       del.textContent = '×';
-      del.title = 'Dispensar assunto';
+      del.title = isEn() ? 'Dismiss topic' : 'Dispensar assunto';
       del.addEventListener('click', () => void features?.mutateRadar({ action: 'dismiss', field: 'topics', id: topic.id }));
       wrap.append(pin, del);
     }
@@ -862,6 +1084,51 @@ function topicChips(topics) {
   }
   group.append(label, chips);
   return group;
+}
+
+function insightItemTools(item, field) {
+  const tools = document.createElement('span');
+  tools.className = 'insight-item-tools';
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'ghost';
+  const resetCopy = () => (isEn() ? EN_SNIPPETS.copy : 'copiar');
+  copyBtn.textContent = resetCopy();
+  copyBtn.title = isEn() ? 'Copy note' : 'Copiar anotação';
+  copyBtn.addEventListener('click', () => { void copiar(item.text, copyBtn, resetCopy); });
+  tools.append(copyBtn);
+  const clock = formatClock(item.segmentAt, lastState?.startedAt);
+  if (item.segmentId && clock) {
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.className = 'ghost';
+    jump.textContent = clock;
+    jump.title = isEn() ? 'Jump to turn in transcript' : 'Ir para a fala na transcrição';
+    jump.addEventListener('click', () => features?.jumpToSegment(item.segmentId));
+    tools.append(jump);
+  }
+  if (item.id && field === 'openQuestions') {
+    const done = document.createElement('button');
+    done.type = 'button';
+    done.className = 'ghost';
+    done.textContent = '✓';
+    done.setAttribute('aria-pressed', String(Boolean(item.resolved)));
+    done.title = item.resolved
+      ? (isEn() ? 'Reopen question' : 'Reabrir pergunta')
+      : (isEn() ? 'Mark as resolved' : 'Marcar como resolvida');
+    done.addEventListener('click', () => void features?.mutateRadar({ action: 'resolve', field, id: item.id }));
+    tools.append(done);
+  }
+  if (item.id) {
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'ghost';
+    del.textContent = '×';
+    del.title = isEn() ? 'Dismiss item' : 'Dispensar item';
+    del.addEventListener('click', () => void features?.mutateRadar({ action: 'dismiss', field, id: item.id }));
+    tools.append(del);
+  }
+  return tools;
 }
 
 function insightGroup(title, items, field) {
@@ -873,6 +1140,7 @@ function insightGroup(title, items, field) {
   const list = document.createElement('ul');
   for (const item of items) {
     const li = document.createElement('li');
+    if (item.resolved) li.classList.add('resolved');
     li.textContent = item.text;
     if (item.owner) {
       const owner = document.createElement('span');
@@ -881,37 +1149,7 @@ function insightGroup(title, items, field) {
       owner.textContent = ` — ${formatOwnerUi(item.owner, uiLocale)}${due}`;
       li.append(owner);
     }
-    const tools = document.createElement('span');
-    tools.className = 'insight-item-tools';
-    const clock = formatClock(item.segmentAt, lastState?.startedAt);
-    if (item.segmentId && clock) {
-      const jump = document.createElement('button');
-      jump.type = 'button';
-      jump.className = 'ghost';
-      jump.textContent = clock;
-      jump.title = 'Ir para a fala na transcrição';
-      jump.addEventListener('click', () => features?.jumpToSegment(item.segmentId));
-      tools.append(jump);
-    }
-    if (item.id && field === 'openQuestions') {
-      const done = document.createElement('button');
-      done.type = 'button';
-      done.className = 'ghost';
-      done.textContent = '✓';
-      done.title = 'Marcar como resolvida';
-      done.addEventListener('click', () => void features?.mutateRadar({ action: 'resolve', field, id: item.id }));
-      tools.append(done);
-    }
-    if (item.id) {
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'ghost';
-      del.textContent = '×';
-      del.title = 'Dispensar item';
-      del.addEventListener('click', () => void features?.mutateRadar({ action: 'dismiss', field, id: item.id }));
-      tools.append(del);
-    }
-    if (tools.childElementCount > 0) li.append(' ', tools);
+    li.append(' ', insightItemTools(item, field));
     list.append(li);
   }
   group.append(label, list);
@@ -939,6 +1177,7 @@ function renderInsights(state) {
     ? `${isEn() ? 'What this meeting produced' : 'O que a reunião já produziu'}: ${summary} ↓`
     : '';
   features?.onInsightsRendered(state);
+  syncPanelTabs();
 }
 
 /**
@@ -966,6 +1205,29 @@ elements.insightsSummary.addEventListener('click', () => {
   elements.radarBody.scrollTop += offset - 12;
 });
 
+function syncContextNodes(shown) {
+  const nodes = shown.map((item) => {
+    let node = contextNodes.get(item.id);
+    if (!node) { node = contextNode(item); contextNodes.set(item.id, node); }
+    const open = contextOpen.has(item.id);
+    node.classList.toggle('aberto', open);
+    node.querySelector('.ctx-toggle').setAttribute('aria-expanded', String(open));
+    return node;
+  });
+  const keep = new Set(contextItems.map((item) => item.id));
+  for (const id of [...contextNodes.keys()]) if (!keep.has(id)) contextNodes.delete(id);
+  return nodes;
+}
+
+function captureContextFocus() {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLElement) || !elements.contextList.contains(focused)) return null;
+  return {
+    id: focused.closest('.ctx-item')?.dataset.id,
+    selector: focused.classList.contains('ctx-toggle') ? '.ctx-toggle' : '.ghost',
+  };
+}
+
 /** Seção "Contexto agora": estados (desligado, base vazia, aguardando) e a lista; itens reaproveitam o nó para a rolagem não pular. */
 function renderContext() {
   let view = formatContextSectionUi(contextSectionView(lastState, contextItems.length), uiLocale);
@@ -979,36 +1241,28 @@ function renderContext() {
   elements.contextText.hidden = view.mode === 'items';
   elements.contextText.textContent = view.text;
   const shown = view.mode === 'items' ? (contextExpanded ? contextItems : contextItems.slice(0, CONTEXT_VISIBLE)) : [];
-  const nodes = shown.map((item) => {
-    let node = contextNodes.get(item.id);
-    if (!node) { node = contextNode(item); contextNodes.set(item.id, node); }
-    node.classList.toggle('aberto', contextOpen.has(item.id));
-    node.querySelector('.ctx-toggle').setAttribute('aria-expanded', String(contextOpen.has(item.id)));
-    return node;
-  });
-  const keep = new Set(contextItems.map((item) => item.id));
-  for (const id of [...contextNodes.keys()]) if (!keep.has(id)) contextNodes.delete(id);
-  const focused = document.activeElement;
-  const refocus = focused instanceof HTMLElement && elements.contextList.contains(focused)
-    ? { id: focused.closest('.ctx-item')?.dataset.id, selector: focused.classList.contains('ctx-toggle') ? '.ctx-toggle' : '.ghost' } : null;
-  elements.contextList.replaceChildren(...nodes);
+  const refocus = captureContextFocus();
+  elements.contextList.replaceChildren(...syncContextNodes(shown));
   // replaceChildren tira o foco de quem estava focado: devolve ao mesmo botão do mesmo item.
   if (refocus?.id) [...elements.contextList.children].find((node) => node.dataset.id === refocus.id)?.querySelector(refocus.selector)?.focus();
-  const more = contextMoreLabel(view.mode === 'items' ? contextItems.length : 0, contextExpanded);
+  const count = view.mode === 'items' ? contextItems.length : 0;
+  const more = formatContextMoreUi(count, contextExpanded, contextMoreLabel(count, contextExpanded), uiLocale);
   elements.contextMore.hidden = !more;
   elements.contextMore.textContent = more;
   elements.contextMore.setAttribute('aria-expanded', String(contextExpanded));
+  features?.syncRadarTabs?.();
 }
 
 function contextNode(item) {
   const view = contextItemView(item);
+  const copy = formatContextItemUi(view, uiLocale);
   const article = document.createElement('article');
   article.className = 'ctx-item';
   article.dataset.id = view.id;
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'ctx-toggle';
-  toggle.title = 'Mostrar ou recolher o trecho';
+  toggle.title = copy.toggleTitle;
   toggle.textContent = view.title;
   toggle.addEventListener('click', () => {
     if (contextOpen.has(view.id)) contextOpen.delete(view.id); else contextOpen.add(view.id);
@@ -1020,7 +1274,7 @@ function contextNode(item) {
   if (view.confidential) {
     const badge = document.createElement('span');
     badge.className = 'badge';
-    badge.textContent = 'confidencial';
+    badge.textContent = copy.confidential;
     meta.append(badge);
   }
   article.append(toggle, meta);
@@ -1034,12 +1288,12 @@ function contextNode(item) {
   foot.className = 'ctx-foot';
   const why = document.createElement('span');
   why.className = 'ctx-why';
-  why.textContent = view.why;
+  why.textContent = copy.why;
   const ask = document.createElement('button');
   ask.type = 'button';
   ask.className = 'ghost';
-  ask.textContent = 'Perguntar';
-  ask.title = 'Põe o assunto no campo de pergunta; não envia sozinho';
+  ask.textContent = copy.ask;
+  ask.title = copy.askTitle;
   ask.addEventListener('click', () => {
     elements.askInput.value = view.question;
     elements.askInput.focus();
@@ -1089,11 +1343,13 @@ function addBriefing(card) {
   const collapsed = previous?.classList.contains('encolhido') ?? false;
   withRadarAnchor(() => {
     if (briefingCount === 0) elements.briefings.replaceChildren();
-    briefingCount += 1;
     previous?.remove();
     elements.briefings.prepend(briefingNode(card, collapsed));
+    briefingCount = elements.briefings.querySelectorAll('.card').length;
   });
   syncCollapse();
+  features?.syncRadarTabs?.();
+  syncPanelTabs();
 }
 
 function briefingNode(card, collapsed) {
@@ -1107,7 +1363,7 @@ function briefingNode(card, collapsed) {
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'topic-toggle';
-  toggle.title = 'Encolher ou expandir este cartão';
+  toggle.title = isEn() ? 'Collapse or expand this card' : 'Encolher ou expandir este cartão';
   const name = document.createElement('span');
   name.className = 'name';
   name.textContent = card.topic;
@@ -1115,6 +1371,7 @@ function briefingNode(card, collapsed) {
   if (!card.grounded) {
     const badge = document.createElement('span');
     badge.className = 'badge';
+    badge.dataset.i18nRole = 'ungrounded';
     badge.textContent = 'sem fonte na sua base';
     if (isEn()) badge.textContent = EN_SNIPPETS.ungrounded;
     toggle.append(badge);
@@ -1123,9 +1380,10 @@ function briefingNode(card, collapsed) {
   const copiarCartao = document.createElement('button');
   copiarCartao.type = 'button';
   copiarCartao.className = 'copy';
+  copiarCartao.dataset.i18nRole = 'copy-card';
   copiarCartao.textContent = isEn() ? EN_SNIPPETS.copy : 'copiar';
   copiarCartao.title = isEn() ? 'Copy card text (without badges or file tags)' : 'Copiar o texto do cartão (sem selo, rótulo nem marca de arquivo)';
-  copiarCartao.addEventListener('click', () => { void copiar(stripCitations(textoDoCartao(card)), copiarCartao, isEn() ? EN_SNIPPETS.copy : 'copiar'); });
+  copiarCartao.addEventListener('click', () => { void copiar(stripCitations(textoDoCartao(card)), copiarCartao, () => (isEn() ? EN_SNIPPETS.copy : 'copiar')); });
   topic.append(toggle, copiarCartao);
   article.append(topic);
 
@@ -1152,6 +1410,7 @@ function briefingNode(card, collapsed) {
     row.className = `row ${cls}`;
     const label = document.createElement('span');
     label.className = 'tag';
+    label.dataset.i18nRole = 'authority';
     label.textContent = `${tag} `;
     row.append(label, document.createTextNode(card[field]));
     article.append(row);
@@ -1160,7 +1419,10 @@ function briefingNode(card, collapsed) {
   if (card.sources?.length) {
     const sources = document.createElement('div');
     sources.className = 'sources';
-    sources.textContent = `${isEn() ? 'source' : 'base'}: ${card.sources.join(', ')}`;
+    const joined = card.sources.join(', ');
+    sources.dataset.i18nRole = 'sources';
+    sources.dataset.sources = joined;
+    sources.textContent = `${isEn() ? 'source' : 'base'}: ${joined}`;
     article.append(sources);
   }
 
@@ -1225,7 +1487,7 @@ function syncToasts() {
     dismiss.type = 'button';
     dismiss.className = 'ghost';
     dismiss.textContent = '×';
-    dismiss.setAttribute('aria-label', 'Dispensar mensagem');
+    dismiss.setAttribute('aria-label', isEn() ? 'Dismiss message' : 'Dispensar mensagem');
     dismiss.addEventListener('click', () => { toasts = toasts.filter((item) => toastKey(item) !== key); syncToasts(); });
     if (toast.action) {
       const act = document.createElement('button');
@@ -1297,7 +1559,7 @@ function renderAlerts() {
       const dismiss = document.createElement('button');
       dismiss.type = 'button';
       dismiss.className = 'ghost';
-      dismiss.textContent = 'Dispensar';
+      dismiss.textContent = isEn() ? 'Dismiss' : 'Dispensar';
       dismiss.addEventListener('click', () => clearAlert(id));
       actions.append(dismiss);
     }
@@ -1311,41 +1573,55 @@ async function restartAsr() {
   if (lastState) renderStatus(lastState);
   try {
     await post('/api/asr/restart');
-    notify({ level: 'info', message: 'Transcrição reiniciada.' });
+    notify({ level: 'info', message: isEn() ? 'Transcription restarted.' : 'Transcrição reiniciada.' });
   } catch (error) { notify({ level: 'error', message: errorMessage(error) }); }
   finally { asrRestarting = false; if (lastState) renderStatus(lastState); }
 }
 
 /** Permissão negada ou helper caído: aviso persistente com atalho para os Ajustes (app nativo). */
 function showCaptureAlert({ message, pane, detail }) {
-  const actions = pane && bridge.available ? [{ label: 'Abrir Ajustes', run: () => bridge.send('openSettings', { pane }) }] : [];
+  const actions = pane && bridge.available ? [{ label: isEn() ? 'Open Settings' : 'Abrir Ajustes', run: () => bridge.send('openSettings', { pane }) }] : [];
   setAlert('capture', { message, tone: 'error', detail, actions, dismissible: true });
 }
 
-const source = new EventSource('/events');
-source.addEventListener('reset', () => {
+function resetSessionView(nextSessionId = null) {
+  if (nextSessionId !== null) activeSessionId = nextSessionId;
+  if (transcriptSyncRaf) { cancelAnimationFrame(transcriptSyncRaf); transcriptSyncRaf = 0; transcriptSyncQueued = false; }
   transcriptIds.clear();
   drafts.clear();
   elements.transcript.replaceChildren();
   setFollow(true, { scroll: false });
+  syncCallTimer({ capturing: false });
   syncTranscriptEmpty();
   stopAnswerTimer();
   elements.answer.replaceChildren();
-  elements.answer.classList.remove('streaming');
-  elements.answerMeta.textContent = '';
+  setAnswerStreaming(false);
+  clearAnswerMeta();
   activeAnswerId = null;
   answerBody = null;
   answerRaw = '';
+  lastQuestion = '';
+  delete elements.briefInput.dataset.selectedText;
   previousBox = null;
   briefingCount = 0;
+  answerUnread = false;
   elements.briefings.replaceChildren(briefingsPlaceholder());
   elements.newCard.hidden = true;
   resetContext();
+  toasts = toasts.filter((item) => item.level === 'error');
+  syncToasts();
   features?.onReset();
   renderInsights({});
   syncCollapse();
   syncExports();
   if (lastState) renderAnswerPlaceholder(lastState);
+}
+
+const source = new EventSource('/events');
+source.addEventListener('reset', (event) => {
+  let payload = null;
+  try { payload = event.data ? JSON.parse(event.data) : null; } catch { payload = null; }
+  resetSessionView(payload?.sessionId ?? null);
 });
 source.addEventListener('status', (event) => {
   const state = JSON.parse(event.data);
@@ -1365,8 +1641,12 @@ source.addEventListener('answer:error', (event) => {
   const payload = JSON.parse(event.data);
   if (payload.id !== activeAnswerId) return;
   stopAnswerTimer();
-  elements.answer.classList.remove('streaming');
-  elements.answerMeta.textContent = 'erro';
+  setAnswerStreaming(false);
+  activeAnswerId = null;
+  clearAnswerMeta();
+  elements.answerMeta.dataset.i18nRole = 'answer-meta-status';
+  elements.answerMeta.dataset.metaPt = 'erro';
+  elements.answerMeta.textContent = isEn() ? 'error' : 'erro';
   const error = document.createElement('div');
   error.className = 'error';
   error.textContent = payload.message;
@@ -1387,14 +1667,14 @@ source.onopen = () => clearAlert('connection');
 source.onerror = () => {
   const closed = source.readyState === EventSource.CLOSED;
   setAlert('connection', { message: connectionAlert(source.readyState, EventSource.CLOSED), tone: 'warn',
-    actions: closed ? [{ label: 'Recarregar', run: () => location.reload() }] : [] });
+    actions: closed ? [{ label: isEn() ? 'Reload' : 'Recarregar', run: () => location.reload() }] : [] });
 };
 
 elements.reviewDiscard.addEventListener('click', () => { if (!capturing) void eraseMeeting('/api/session/discard', { sessionId: lastState?.sessionId }); });
 
 /** Iniciar por cima de uma reunião existente limpa a tela: confirma antes. */
 function confirmStart() {
-  return !needsStartConfirm(lastState) || window.confirm(NEW_MEETING_CONFIRM);
+  return !needsStartConfirm(lastState) || window.confirm(isEn() ? EN_SNIPPETS.newMeetingConfirm : NEW_MEETING_CONFIRM);
 }
 
 elements.reviewNew.addEventListener('click', async () => {
@@ -1402,17 +1682,24 @@ elements.reviewNew.addEventListener('click', async () => {
   try { await post('/api/start'); } catch (error) { if (error.code !== 'cancelled') notify({ level: 'error', message: error.message }); }
 });
 
+async function stopFinishingNow() {
+  stoppedAt = performance.now();
+  try { await post('/api/stop', { now: true }); }
+  catch (error) { notify({ level: 'error', message: errorMessage(error) }); }
+}
+
+function toggleTransitionLabel() {
+  if (capturing) return isEn() ? 'Stopping…' : 'Parando…';
+  return isEn() ? 'Preparing…' : 'Preparando…';
+}
+
 elements.toggle.addEventListener('click', async (event) => {
   if (ignoreToggle({ now: performance.now(), stoppedAt, detail: event.detail })) return;
-  if (lastState?.finishing && !lastState.nextCapturing) {
-    stoppedAt = performance.now();
-    try { await post('/api/stop', { now: true }); } catch (error) { notify({ level: 'error', message: errorMessage(error) }); }
-    return;
-  }
+  if (lastState?.finishing && !lastState.nextCapturing) { await stopFinishingNow(); return; }
   if (!capturing && !confirmStart()) return;
   if (capturing) stoppedAt = performance.now();
   elements.toggle.disabled = true;
-  elements.toggle.textContent = capturing ? 'Parando…' : 'Preparando…';
+  elements.toggle.textContent = toggleTransitionLabel();
   let sent = false;
   try {
     await post(capturing ? '/api/stop' : '/api/start');
@@ -1554,23 +1841,33 @@ function radioNode(name, value, label, { checked, disabled, title }) {
   return node;
 }
 
+function captureAgentRadioFocus() {
+  const focused = document.activeElement;
+  if (!(focused instanceof HTMLInputElement)) return null;
+  if (!agentEls.choices.contains(focused) && !agentEls.workspaces.contains(focused)) return null;
+  return { name: focused.name, value: focused.value };
+}
+
+function renderAgentWorkspaces(spaces) {
+  const current = agentEls.workspaces.querySelector('input:checked')?.value ?? 'new';
+  const kept = current === 'new' || spaces.some((item) => String(item.index) === current) ? current : 'new';
+  agentEls.workspaces.replaceChildren(
+    radioNode('agent-ws', 'new', isEn() ? 'New folder' : 'Nova pasta', { checked: kept === 'new' }),
+    ...spaces.map((item) => radioNode('agent-ws', String(item.index), item.label, { checked: String(item.index) === kept })),
+  );
+}
+
 /** Agentes e pastas a partir do status; mantém a escolha atual enquanto o diálogo está aberto. */
 function renderAgentChoices(keep) {
   agentState.choicesSig = agentChoicesSignature(lastState?.agents);
   const view = agentChoices(lastState?.agents, keep ?? agentState.savedChoice);
-  const focused = document.activeElement;
-  const refocus = focused instanceof HTMLInputElement && (agentEls.choices.contains(focused) || agentEls.workspaces.contains(focused))
-    ? { name: focused.name, value: focused.value } : null;
+  const refocus = captureAgentRadioFocus();
   agentEls.choices.replaceChildren(...view.items.map((item) => radioNode('agent-id', item.id, item.label,
     { checked: item.id === view.selected, disabled: !item.available, title: item.title })));
-  const currentWorkspace = agentEls.workspaces.querySelector('input:checked')?.value ?? 'new';
-  const spaces = lastState?.agents?.workspaces ?? [];
-  const kept = currentWorkspace === 'new' || spaces.some((item) => String(item.index) === currentWorkspace) ? currentWorkspace : 'new';
-  agentEls.workspaces.replaceChildren(radioNode('agent-ws', 'new', 'Nova pasta', { checked: kept === 'new' }),
-    ...spaces.map((item) => radioNode('agent-ws', String(item.index), item.label, { checked: String(item.index) === kept })));
+  renderAgentWorkspaces(lastState?.agents?.workspaces ?? []);
   if (refocus) agentEls.form.querySelector(`input[name="${refocus.name}"][value="${refocus.value}"]`)?.focus();
   agentEls.configError.hidden = !view.error;
-  agentEls.configError.textContent = view.error ? `Configuração dos agentes: ${view.error}` : '';
+  agentEls.configError.textContent = view.error ? `${isEn() ? 'Agents config' : 'Configuração dos agentes'}: ${view.error}` : '';
 }
 
 function applyIncludeView(defaults) {
@@ -1579,7 +1876,8 @@ function applyIncludeView(defaults) {
     const input = agentEls.include[key];
     input.disabled = view[key].empty;
     if (defaults || view[key].empty) input.checked = view[key].checked;
-    input.closest('label').querySelector('em').textContent = view[key].label;
+    const rawLabel = view[key].label;
+    input.closest('label').querySelector('em').textContent = isEn() && rawLabel === '(vazio)' ? '(empty)' : rawLabel;
   }
   agentEls.minutes.disabled = !agentEls.include.transcript.checked;
 }
@@ -1604,14 +1902,15 @@ function renderPreview() {
   agentEls.preview.hidden = !preview;
   agentEls.egress.hidden = !preview?.egress?.meetingContent;
   if (!preview) return;
-  agentEls.notes.textContent = `${preview.agent.label} · ${preview.workspaceLabel} · ${agentPreviewNotes(preview).join(' · ')}`;
-  const persistenceNote = preview.persistence?.note ?? '';
+  const wsLabel = isEn() && preview.workspaceLabel === 'Nova pasta' ? 'New folder' : preview.workspaceLabel;
+  agentEls.notes.textContent = `${preview.agent.label} · ${wsLabel} · ${formatAgentNotesUi(preview, agentPreviewNotes(preview), uiLocale).join(' · ')}`;
+  const persistenceNote = formatAgentPersistenceUi(preview.persistence, uiLocale) || (preview.persistence?.note ?? '');
   agentEls.persistence.hidden = !persistenceNote;
   agentEls.persistence.textContent = persistenceNote;
   agentEls.prompt.textContent = preview.prompt;
   agentEls.contextBlock.hidden = !preview.context;
   agentEls.context.textContent = preview.context;
-  agentEls.egressText.textContent = egressWarning(preview.agent.label);
+  agentEls.egressText.textContent = formatEgressWarningUi(preview.agent.label, egressWarning(preview.agent.label), uiLocale);
 }
 
 function renderAgentActions() {
@@ -1619,10 +1918,10 @@ function renderAgentActions() {
   agentEls.counter.textContent = instructionCounter(form.instruction).label;
   agentEls.counter.classList.toggle('over', instructionCounter(form.instruction).over);
   agentEls.minutes.disabled = !agentEls.include.transcript.checked;
-  const previewView = agentPreviewButtonView({ stage: agentState.stage, agentId: form.agentId, instruction: form.instruction });
+  const previewView = formatAgentPreviewBtnUi(agentPreviewButtonView({ stage: agentState.stage, agentId: form.agentId, instruction: form.instruction }), uiLocale);
   agentEls.previewButton.textContent = previewView.label;
   agentEls.previewButton.disabled = previewView.disabled;
-  const primary = agentPrimaryView({ stage: agentState.stage, preview: agentState.preview, accepted: agentEls.accept.checked });
+  const primary = formatAgentPrimaryUi(agentPrimaryView({ stage: agentState.stage, preview: agentState.preview, accepted: agentEls.accept.checked }), uiLocale);
   agentEls.launch.textContent = primary.label;
   agentEls.launch.disabled = primary.disabled;
   agentEls.launch.setAttribute('aria-busy', String(primary.busy));
@@ -1633,7 +1932,7 @@ function renderAgentActions() {
 /** O botão do cabeçalho só avisa o estado; o motivo de cada agente indisponível aparece no diálogo. */
 function renderAgentChrome() {
   const view = agentButtonView(lastState);
-  agentEls.open.title = view.title;
+  agentEls.open.title = formatAgentButtonTitleUi(view, uiLocale);
   if (!agentEls.dialog.open || agentState.stage === 'launching') return;
   // Só redesenha os rádios quando agentes ou pastas mudaram de fato (senão o foco do teclado se perde a cada status).
   if (agentChoicesSignature(lastState?.agents) !== agentState.choicesSig) renderAgentChoices(agentSelected());
@@ -1696,7 +1995,7 @@ async function launchAgent() {
     invalidatePreview();
     agentEls.dialog.close();
     notify({ level: 'info', message: agentSuccessText(result),
-      action: { label: 'Abrir pasta', run: () => post('/api/agent/reveal', { folderId: result.folderId }).catch((error) => notify({ level: 'error', message: errorMessage(error) })) } });
+      action: { label: isEn() ? 'Open folder' : 'Abrir pasta', run: () => post('/api/agent/reveal', { folderId: result.folderId }).catch((error) => notify({ level: 'error', message: errorMessage(error) })) } });
   } catch (error) {
     const view = agentErrorView(error);
     agentState.stage = 'form';
@@ -1723,13 +2022,14 @@ for (const node of [agentEls.instruction, agentEls.minutes, agentEls.choices, ag
 agentEls.dialog.addEventListener('cancel', (event) => { if (agentState.stage === 'launching') event.preventDefault(); });
 agentEls.dialog.addEventListener('close', () => { const opener = agentState.opener; agentState.opener = null; if (opener?.isConnected && !opener.hidden) opener.focus(); else agentEls.open.focus(); });
 document.addEventListener('keydown', (event) => {
-  if (!isAgentShortcut(event) || agentEls.dialog.open) return;
+  if (!isAgentShortcut(event) || document.querySelector('dialog[open]')) return;
   event.preventDefault();
   openAgentDialog(document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : agentEls.open);
 });
 
 // ⌘↵ responde à última fala, só a partir do formulário de perguntas e sem repetir com a tecla segurada.
 document.addEventListener('keydown', (event) => {
+  if (document.querySelector('dialog[open]')) return;
   const action = shortcutAction(event, elements.askForm);
   if (!action) return;
   event.preventDefault();
@@ -1743,10 +2043,11 @@ features = initDeixaFeatures({
   copyAction: copiar,
   elements,
   getState: () => lastState,
+  setPanelView,
   openAgentWithSelection: (selectedText) => {
     openAgentDialog(agentEls.open);
     if (selectedText && !agentEls.instruction.value.trim()) {
-      agentEls.instruction.value = `Use este trecho da reunião como foco:\n${selectedText.slice(0, 1200)}`;
+      agentEls.instruction.value = `${isEn() ? 'Focus on this meeting excerpt:' : 'Use este trecho da reunião como foco:'}\n${selectedText.slice(0, 1200)}`;
       onAgentFormChange();
     }
   },
@@ -1758,6 +2059,7 @@ elements.localeToggle.addEventListener('click', async () => {
   try {
     await post('/api/locale', { locale: next });
     bridge.send('setLocale', { locale: next });
+    if (lastState) lastState = { ...lastState, locale: next };
     syncLocale(next);
     if (lastState?.demo) await post('/api/demo-session', { locale: next });
   } catch (error) {
@@ -1782,6 +2084,64 @@ elements.demoLoad.addEventListener('click', async () => {
   }
 });
 
+elements.answerStop?.addEventListener('click', async () => {
+  const targetId = activeAnswerId;
+  elements.answerStop.disabled = true;
+  try {
+    const res = await post('/api/ask/cancel');
+    if (res && res.cancelled === false && activeAnswerId === targetId) {
+      stopAnswerTimer();
+      setAnswerStreaming(false);
+      activeAnswerId = null;
+    }
+    elements.askInput.focus();
+  } catch (error) { notify({ level: 'error', message: errorMessage(error) }); elements.answerStop.disabled = false; }
+});
+const openShortcuts = (opener) => {
+  if (!elements.shortcutsDialog || elements.shortcutsDialog.open) return;
+  shortcutsOpener = opener instanceof HTMLElement && opener !== document.body ? opener : elements.shortcutsOpen;
+  elements.shortcutsDialog.showModal();
+  elements.shortcutsClose?.focus();
+};
+elements.shortcutsOpen?.addEventListener('click', () => openShortcuts(elements.shortcutsOpen));
+elements.shortcutsClose?.addEventListener('click', () => elements.shortcutsDialog?.close());
+elements.shortcutsDialog?.addEventListener('close', () => {
+  const opener = shortcutsOpener;
+  shortcutsOpener = null;
+  if (opener?.isConnected && !opener.hidden && getComputedStyle(opener).display !== 'none') opener.focus();
+  else (elements.headerMore?.offsetParent ? elements.headerMore : elements.toggle)?.focus();
+});
+document.addEventListener('keydown', (event) => {
+  if (document.querySelector('dialog[open]')) return;
+  if (isShortcutsKey(event)) {
+    event.preventDefault();
+    openShortcuts(document.activeElement);
+    return;
+  }
+  if (isFocusAskKey(event)) {
+    event.preventDefault();
+    if (panelView !== 'all' && panelView !== 'answer') setPanelView('answer');
+    elements.askInput.focus();
+  }
+});
+
+elements.headerMore?.addEventListener('click', () => {
+  settingsOpen = !settingsOpen;
+  renderHeaderMore();
+});
+for (const btn of elements.panelTabs?.querySelectorAll('[data-panel-view]') ?? []) {
+  btn.addEventListener('click', () => setPanelView(btn.dataset.panelView));
+}
+document.addEventListener('keydown', (event) => {
+  if (document.querySelector('dialog[open]') || !window.matchMedia?.('(max-width: 900px)').matches) return;
+  const next = panelViewShortcut(event);
+  if (!next) return;
+  event.preventDefault();
+  setPanelView(next);
+});
+
+setPanelView('all');
+renderHeaderMore();
 syncCollapse();
 syncTranscriptEmpty();
 syncExports();

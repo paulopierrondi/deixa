@@ -43,6 +43,17 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
+## What's New in v0.6.0 — Complete Cockpit UX Redesign, Instant Bilingual UI & SVG Stage
+
+Redesigned across 33 virtual & live-audio meeting simulation cycles and hardened by a full security, accessibility, SVG, and responsive QA audit (`687` tests passing on Node 22 LTS & 26, zero WCAG contrast failures, zero horizontal overflow from `375 px` to `1440 px`):
+
+- **2-Tier Command Header & Live Call Timer:** primary call controls (`Automatic`, `Start/Stop capture`, `⌘K`, `?`, `Agent`, `Options`) stay cleanly separated from session modes, engine toggle, and tactile pill switches (`Auto-answer`, `Radar`, `Context`, `Steer`, `Light mode`), with a tabular `mm:ss` live capture timer.
+- **Stop Mid-Stream & Keyboard-First Speed:** cancel any slow or off-topic answer in flight (`POST /api/ask/cancel`, **Stop** button), jump straight to the Ask box with `/`, open the interactive keyboard cheat-sheet with `?`, and switch narrow-window panels with `⌘1–⌘4` (with live turn counts and unread answer indicator).
+- **2-Tier Transcript + Floating Follow Pill + O(1) 2,000-Turn Scaling:** live counts on speaker/attachment filter pills, per-turn quick tools (`Copy`, `Insight`, `Answer`, `Rebut`, `Diagram`), `Shift+Click` range selection, floating **Jump to latest (N)** pill, and `requestAnimationFrame`-coalesced O(1) pruning that handles 2,150+ turns smoothly in `< 1 s` with `~7 ms` `⌘K` search.
+- **Collapsible Radar, Section Tabs & Manual Notes:** **Topic & focus** collapses into a 1-line summary once saved (and survives pre-call `idle → start`), `#radar-tabs` filters **All / Context / Steer / Cards / Notes** with live counts, and **Add note** records decisions, commitments, open questions (with `✓` resolve preserved across Auto-Radar updates), and risks mid-call.
+- **Instant Lossless PT-BR ↔ EN Switching:** toggling `EN / PT` re-localizes static chrome and already-rendered answers, provenance badges, consulted notes, topic cards, and Radar items live with zero reload.
+- **Pure-SVG Stage & Privacy Hardening:** choose diagram format (`Auto`, `Flow`, `Sequence`, `Table`, `Matrix`, `Phases`), expand/collapse multi-diagram rail cleanly, copy 2× PNG via CSP-safe `data:` URI + `canvas.toBlob`, keep whole-Vault snippets strictly local, and redact multi-line PEM private keys automatically before any remote call or agent handoff.
+
 ## What's New in v0.5.0 — Live Draft, Domain Spelling & Whole-Vault Search
 
 Measured on an M5 Max with 12 fixed Portuguese clips (142 s of continuous speech, 6 synthetic voices, normal and low volume):
@@ -187,10 +198,14 @@ DEEPSEEK_API_KEY="your-key" ./scripts/set-keychain-deepseek.sh
 | Shortcut | Action |
 | --- | --- |
 | `⌘↵` / `Ctrl+↵` | Answer the last remote utterance (or selected context) |
-| `⌘K` / `Ctrl+K` | Unified search across Transcript, Answers, and Radar |
-| `⌘V` | Paste screenshot or file directly into the live conversation |
-| `Shift+Click` | Multi-select a range of transcript utterances |
-| `⌘⇧A` | Open **Mandar para agente** (Claude Code / Codex / Antigravity) |
+| `/` | Jump straight to the Ask input (opens Answer tab in narrow windows) |
+| `⌘K` / `Ctrl+K` | Unified search across Transcript, Answers, and Radar (`Enter` / `Shift+Enter` to step) |
+| `?` | Open the keyboard shortcuts guide |
+| `⌘1`–`⌘4` | Switch focused panel in narrow windows (`All`, `Turns`, `Answer`, `Radar`) |
+| `Esc` | Dismiss popover → close search → clear selection → close modal |
+| `⌘V` | Paste screenshot or file directly into the live conversation (offline Apple Vision OCR) |
+| `Shift+Click` | Multi-select a range of visible transcript utterances |
+| `⌘⇧A` | Open **Send to agent** (Claude Code / Codex / Antigravity) |
 
 ---
 
@@ -212,7 +227,7 @@ DEEPSEEK_API_KEY="your-key" ./scripts/set-keychain-deepseek.sh
 ## Verification & Development
 
 ```bash
-npm test              # 500+ unit & integration tests (node:test, Node 22 LTS & 26+)
+npm test              # 687 unit & integration tests (node:test, Node 22 LTS & 26+)
 npm run release:check # Validates manifest alignment and public-content rules
 ```
 

@@ -114,10 +114,10 @@ export function createApp({ runtime, root, instanceId = '' }) {
 
   async function dispatch(request, response) {
     sameOrigin(request, port());
-    if (!request.url.startsWith('/')) throw new HttpError(400, 'Caminho inválido.');
+    if (!request.url.startsWith('/') || request.url.startsWith('//')) throw new HttpError(400, 'Caminho inválido.');
     const url = new URL(request.url, `http://127.0.0.1:${port()}`);
     // Credentials and content never belong in URL/query strings.
-    if (url.search) throw new HttpError(400, 'Parâmetros na URL não são aceitos.');
+    if (url.search || request.url.includes('?')) throw new HttpError(400, 'Parâmetros na URL não são aceitos.');
     if (publicRoute(request, response, url.pathname)) return;
     const bootstrap = request.method === 'GET' && ['/', '/index.html'].includes(url.pathname);
     const nativeBootstrap = bootstrap && equalSecret(request.headers['x-meetly-instance'], instanceId);
@@ -135,26 +135,31 @@ export function createApp({ runtime, root, instanceId = '' }) {
     return serveStatic(response, url.pathname);
   }
 
+  function serveAttachment(response, id) {
+    const item = runtime.getAttachment(id);
+    response.writeHead(200, { 'content-type': item.mime });
+    response.end(item.buffer);
+    return true;
+  }
+
+  function serveVisualSvg(response, id, theme) {
+    const item = runtime.visuals.get(id);
+    if (!item) throw new HttpError(404, 'Visual não encontrado.');
+    const filename = String(runtime.locale ?? '').toLowerCase().startsWith('en') ? 'diagram-deixa.svg' : 'diagrama-deixa.svg';
+    response.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'content-disposition': `attachment; filename="${filename}"` });
+    response.end(theme?.toLowerCase() === 'light' ? item.svgLight : item.svgDark);
+    return true;
+  }
+
   function serveDynamic(response, path) {
     // A ata baixada leva a transcricao. O numero no caminho identifica o clique (sem query string).
     if (/^\/api\/ata-completa(\/\d{1,9})?$/.test(path)) { download(response, runtime.minutes('completa')); return true; }
     const earlier = /^\/api\/ata\/([a-z0-9-]{8,64})$/i.exec(path);
     if (earlier) { download(response, runtime.minutes('ata', earlier[1])); return true; }
     const att = /^\/api\/attachments\/([a-z0-9-]{8,64})$/i.exec(path);
-    if (att && runtime.getAttachment) {
-      const item = runtime.getAttachment(att[1]);
-      response.writeHead(200, { 'content-type': item.mime });
-      response.end(item.buffer);
-      return true;
-    }
-    const vis = /^\/api\/visuals\/([a-z0-9-]{8,64})\/svg$/i.exec(path);
-    if (vis && runtime.visuals) {
-      const item = runtime.visuals.get(vis[1]);
-      if (!item) throw new HttpError(404, 'Visual não encontrado.');
-      response.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'content-disposition': 'attachment; filename="diagrama-deixa.svg"' });
-      response.end(item.svgDark);
-      return true;
-    }
+    if (att && runtime.getAttachment) return serveAttachment(response, att[1]);
+    const vis = /^\/api\/visuals\/([a-z0-9-]{8,64})\/svg(?:\/(light|dark))?$/i.exec(path);
+    if (vis && runtime.visuals) return serveVisualSvg(response, vis[1], vis[2]);
     return false;
   }
 
@@ -193,6 +198,7 @@ export function createApp({ runtime, root, instanceId = '' }) {
       '/api/model/prewarm': [{}, () => runtime.prewarmModel()],
       '/api/autopilot': [{ enabled: { type: 'boolean' } }, () => runtime.setPilot(payload.enabled)],
       '/api/ask': [{ question: { type: 'string', max: 4000, optional: true }, action: { type: 'string', max: 24, optional: true }, selectedIds: { type: 'array', max: 20, items: 'string', itemMax: 64, optional: true }, selectedText: { type: 'string', max: 3000, optional: true }, attachmentIds: { type: 'array', max: 10, items: 'string', itemMax: 64, optional: true }, engine: { type: 'string', max: 20, optional: true } }, () => runtime.ask(payload.question ?? '', payload)],
+      '/api/ask/cancel': [{}, () => runtime.cancelAnswer()],
       '/api/brief': [{ topic: { type: 'string', max: 200 }, selectedText: { type: 'string', max: 3000, optional: true } }, () => runtime.brief(payload.topic, payload)],
       '/api/radar/context': [{ theme: { type: 'string', max: 240, optional: true }, goal: { type: 'string', max: 240, optional: true }, mode: { type: 'string', max: 20, optional: true }, agenda: { type: 'array', max: 8, items: 'string', itemMax: 120, optional: true }, focusTopic: { type: 'string', max: 120, optional: true }, mutedClarifications: { type: 'boolean', optional: true }, answerClarification: { type: 'object', optional: true }, dismissClarification: { type: 'object', optional: true } }, () => runtime.updateRadarContext(payload)],
       '/api/radar/item': [{ action: { type: 'string', max: 20 }, field: { type: 'string', max: 24 }, id: { type: 'string', max: 64, optional: true }, text: { type: 'string', max: 240, optional: true }, kind: { type: 'string', max: 20, optional: true }, owner: { type: 'string', max: 10, optional: true }, due: { type: 'string', max: 80, optional: true }, focus: { type: 'boolean', optional: true }, selectedText: { type: 'string', max: 3000, optional: true } }, () => runtime.mutateRadarItem(payload)],

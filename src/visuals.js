@@ -16,12 +16,12 @@ const THEMES = {
 };
 
 export function escapeXml(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
+  const raw = String(value ?? '');
+  const safe = typeof raw.toWellFormed === 'function' ? raw.toWellFormed() : raw;
+  return safe
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
 export const VISUAL_SYSTEM = [
@@ -80,22 +80,35 @@ export const VISUAL_SYSTEM_EN = [
   '- No text outside the JSON.',
 ].join('\n');
 
-const clean = (value, max = 90) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const clean = (value, max = 90) => {
+  const raw = String(value ?? '');
+  const safe = typeof raw.toWellFormed === 'function' ? raw.toWellFormed() : raw;
+  const norm = safe.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/\s+/g, ' ').trim();
+  return [...norm].slice(0, max).join('');
+};
 
 function wrapLines(text, maxChars, maxLines = 3) {
-  const words = clean(text, 200).split(' ').filter(Boolean);
+  const limit = Math.max(2, maxChars);
+  const words = [];
+  for (const w of clean(text, 200).split(' ').filter(Boolean)) {
+    if (w.length <= limit) words.push(w);
+    else for (let i = 0; i < w.length; i += limit) words.push(w.slice(i, i + limit));
+  }
   const lines = [];
   let current = '';
   for (const word of words) {
-    if (current && current.length + 1 + word.length > maxChars) {
+    if (current && current.length + 1 + word.length > limit) {
+      if (lines.length === maxLines - 1) {
+        current = `${[...current].slice(0, Math.max(1, limit - 1)).join('').trimEnd()}…`;
+        break;
+      }
       lines.push(current);
       current = word;
-      if (lines.length === maxLines - 1) break;
     } else {
       current = current ? `${current} ${word}` : word;
     }
   }
-  if (current) lines.push(current.slice(0, maxChars + 4));
+  if (current) lines.push(current);
   return lines.length ? lines.slice(0, maxLines) : [''];
 }
 
@@ -153,24 +166,37 @@ function parseMermaidSequence(src, title) {
   return { kind: 'sequence', title: clean(title, 90), actors: actors.slice(0, 6), steps: steps.slice(0, 12) };
 }
 
+const KIND_ALIAS = { flow: 'flowchart', diagram: 'flowchart', timeline: 'phases', roadmap: 'phases', comparison: 'table' };
+const ALLOWED_KINDS = new Set(['auto', 'flowchart', 'sequence', 'table', 'matrix', 'phases']);
+let svgRenderSeq = 0;
+function canonicalKind(raw) {
+  const k = clean(raw, 24).toLowerCase();
+  return KIND_ALIAS[k] ?? k;
+}
+function clipLabel(value, max) {
+  const s = clean(value, max + 12);
+  return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+}
+
 /** Valida e normaliza a especificacao estruturada vinda do modelo (ou fallback Mermaid). */
 export function normalizeVisualSpec(raw, fallbackTitle = 'Diagrama') {
   const parsed = typeof raw === 'string' ? (extractJson(raw) ?? parseMermaidFallback(raw, fallbackTitle)) : raw;
   if (!parsed || typeof parsed !== 'object') return null;
+  const kind = canonicalKind(parsed.kind || parsed.type);
   const title = clean(parsed.title || fallbackTitle, 100);
-  if (parsed.kind === 'flowchart' && Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
+  if (kind === 'flowchart' && Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
     const nodes = parsed.nodes.slice(0, 10).map((n, i) => ({
-      id: clean(n?.id || `n${i + 1}`, 30), label: clean(n?.label || `Etapa ${i + 1}`, 56),
-      sub: clean(n?.sub || '', 64), tone: clean(n?.tone || 'accent', 16),
+      id: clean(n?.id || `n${i + 1}`, 30), label: clean(n?.label || n?.name || `Etapa ${i + 1}`, 56),
+      sub: clean(n?.sub || n?.detail || '', 64), tone: clean(n?.tone || 'accent', 16),
     }));
     const valid = new Set(nodes.map(n => n.id));
     const edges = (Array.isArray(parsed.edges) ? parsed.edges : [])
-      .filter(e => valid.has(e?.from) && valid.has(e?.to))
-      .slice(0, 16)
-      .map(e => ({ from: e.from, to: e.to, label: clean(e.label || '', 36) }));
+      .map(e => ({ from: clean(e?.from ?? e?.source, 30), to: clean(e?.to ?? e?.target, 30), label: clean(e?.label || '', 36) }))
+      .filter(e => valid.has(e.from) && valid.has(e.to))
+      .slice(0, 16);
     return { kind: 'flowchart', title, direction: parsed.direction === 'TD' ? 'TD' : 'LR', nodes, edges };
   }
-  if (parsed.kind === 'sequence' && Array.isArray(parsed.actors) && parsed.actors.length >= 2) {
+  if (kind === 'sequence' && Array.isArray(parsed.actors) && parsed.actors.length >= 2) {
     const actors = [...new Set(parsed.actors.map(a => clean(a, 32)).filter(Boolean))].slice(0, 6);
     const steps = (Array.isArray(parsed.steps) ? parsed.steps : [])
       .filter(s => actors.includes(clean(s?.from, 32)) && actors.includes(clean(s?.to, 32)))
@@ -178,28 +204,28 @@ export function normalizeVisualSpec(raw, fallbackTitle = 'Diagrama') {
       .map(s => ({ from: clean(s.from, 32), to: clean(s.to, 32), label: clean(s.label || '', 64), dashed: Boolean(s.dashed) }));
     return steps.length ? { kind: 'sequence', title, actors, steps } : null;
   }
-  if (parsed.kind === 'table' && Array.isArray(parsed.columns) && parsed.columns.length >= 2) {
+  if (kind === 'table' && Array.isArray(parsed.columns) && parsed.columns.length >= 2) {
     const columns = parsed.columns.slice(0, 5).map(c => clean(c, 40));
     const rows = (Array.isArray(parsed.rows) ? parsed.rows : []).slice(0, 8)
       .map(row => columns.map((_, idx) => clean(Array.isArray(row) ? row[idx] : '', 80)));
     const highlightCol = Number.isInteger(parsed.highlightCol) && parsed.highlightCol >= 0 && parsed.highlightCol < columns.length ? parsed.highlightCol : -1;
     return rows.length ? { kind: 'table', title, columns, rows, highlightCol } : null;
   }
-  if (parsed.kind === 'matrix' && Array.isArray(parsed.items)) {
+  if (kind === 'matrix' && Array.isArray(parsed.items)) {
     const quadrants = [0, 1, 2, 3].map(i => clean(parsed.quadrants?.[i] || `Quadrante ${i + 1}`, 42));
     const items = parsed.items.slice(0, 12).map(it => ({
-      label: clean(it?.label || '', 44),
-      quadrant: Math.min(3, Math.max(0, Number(it?.quadrant) || 0)),
+      label: clean(it?.label || it?.name || '', 44),
+      quadrant: Math.min(3, Math.max(0, Math.trunc(Number(it?.quadrant) || 0))),
       tone: clean(it?.tone || 'accent', 16),
     })).filter(it => it.label);
     return items.length ? { kind: 'matrix', title, xLabel: clean(parsed.xLabel || 'Esforço', 36), yLabel: clean(parsed.yLabel || 'Impacto', 36), quadrants, items } : null;
   }
-  if (parsed.kind === 'phases' && Array.isArray(parsed.phases) && parsed.phases.length > 0) {
+  if (kind === 'phases' && Array.isArray(parsed.phases) && parsed.phases.length > 0) {
     const phases = parsed.phases.slice(0, 5).map((p, i) => ({
       title: clean(p?.title || `Fase ${i + 1}`, 40),
       subtitle: clean(p?.subtitle || '', 44),
       tone: clean(p?.tone || 'accent', 16),
-      items: (Array.isArray(p?.items) ? p.items : []).slice(0, 5).map(it => clean(it, 60)).filter(Boolean),
+      items: (Array.isArray(p?.items) ? p.items : []).slice(0, 5).map(it => clean(typeof it === 'object' ? (it?.label || it?.title || '') : it, 60)).filter(Boolean),
     }));
     return { kind: 'phases', title, phases };
   }
@@ -208,7 +234,8 @@ export function normalizeVisualSpec(raw, fallbackTitle = 'Diagrama') {
 
 /** Renderiza qualquer VisualSpec validada em SVG 100% puro, escapado e CSP-safe (zero script/foreignObject). */
 export function renderVisualSvg(spec, { theme = 'dark' } = {}) {
-  const palette = THEMES[theme] ?? THEMES.dark;
+  const safeTheme = theme === 'light' ? 'light' : 'dark';
+  const palette = { ...(THEMES[safeTheme] ?? THEMES.dark), theme: safeTheme };
   const renderers = { flowchart: svgFlowchart, sequence: svgSequence, table: svgTable, matrix: svgMatrix, phases: svgPhases };
   const fn = renderers[spec?.kind];
   if (!fn) return '';
@@ -216,30 +243,35 @@ export function renderVisualSvg(spec, { theme = 'dark' } = {}) {
 }
 
 function svgShell(width, height, palette, body) {
+  const markerId = `arr-${palette.theme ?? 'dark'}-${++svgRenderSeq}`;
+  const scopedBody = body.replaceAll('marker-end="url(#arr)"', `marker-end="url(#${markerId})"`);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img">`
-    + `<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">`
+    + `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">`
     + `<path d="M0 1 L10 5 L0 9 z" fill="${palette.muted}"/></marker></defs>`
     + `<rect width="${width}" height="${height}" rx="12" fill="${palette.bg}"/>`
-    + `<g font-family="-apple-system,BlinkMacSystemFont,system-ui,sans-serif">${body}</g></svg>`;
+    + `<g font-family="-apple-system,BlinkMacSystemFont,system-ui,sans-serif">${scopedBody}</g></svg>`;
 }
 
-function svgHeader(title, palette, x = 28, y = 36) {
-  return `<text x="${x}" y="${y}" font-size="18" font-weight="700" fill="${palette.text}">${escapeXml(title)}</text>`;
+function svgHeader(title, palette, width = 760, x = 28, y = 36) {
+  const maxChars = Math.max(24, Math.floor((width - x - 28) / 10.5));
+  return `<text x="${x}" y="${y}" font-size="18" font-weight="700" fill="${palette.text}">${escapeXml(clipLabel(title, maxChars))}</text>`;
 }
 
-function svgFlowchart(spec, p) {
+function layoutFlowchart(spec) {
   const layers = assignLayers(spec.nodes, spec.edges);
   const cols = Math.max(1, ...layers.map(l => l.layer)) + 1;
   const byLayer = Array.from({ length: cols }, () => []);
   layers.forEach(item => byLayer[item.layer].push(item.node));
   const maxPerLayer = Math.max(...byLayer.map(g => g.length));
-  const boxW = 196;
-  const boxH = 74;
-  const gapX = 68;
+  const boxW = 216;
+  const boxH = 84;
+  const hasEdgeLabels = spec.edges.some(e => e.label);
+  const gapX = hasEdgeLabels ? 124 : 72;
   const gapY = 26;
+  const gapTd = hasEdgeLabels ? 68 : 54;
   const lr = spec.direction !== 'TD';
   const width = lr ? Math.max(520, 56 + cols * boxW + (cols - 1) * gapX) : Math.max(520, 56 + maxPerLayer * boxW + (maxPerLayer - 1) * 32);
-  const height = lr ? Math.max(240, 88 + maxPerLayer * boxH + (maxPerLayer - 1) * gapY) : Math.max(260, 88 + cols * boxH + (cols - 1) * 54);
+  const height = lr ? Math.max(240, 88 + maxPerLayer * boxH + (maxPerLayer - 1) * gapY) : Math.max(260, 88 + cols * boxH + (cols - 1) * gapTd);
   const pos = new Map();
   byLayer.forEach((group, layerIdx) => {
     group.forEach((node, slotIdx) => {
@@ -248,13 +280,17 @@ function svgFlowchart(spec, p) {
         : (width - (group.length * boxW + (group.length - 1) * 32)) / 2 + slotIdx * (boxW + 32);
       const y = lr
         ? 64 + ((height - 88) - (group.length * boxH + (group.length - 1) * gapY)) / 2 + slotIdx * (boxH + gapY)
-        : 64 + layerIdx * (boxH + 54);
+        : 64 + layerIdx * (boxH + gapTd);
       pos.set(node.id, { x, y, w: boxW, h: boxH, node });
     });
   });
+  return { width, height, lr, pos };
+}
 
-  const parts = [svgHeader(spec.title, p)];
-  for (const edge of spec.edges) {
+function renderFlowEdges(edges, pos, lr, p) {
+  const paths = [];
+  const labels = [];
+  for (const edge of edges) {
     const a = pos.get(edge.from);
     const b = pos.get(edge.to);
     if (!a || !b) continue;
@@ -264,25 +300,39 @@ function svgFlowchart(spec, p) {
     const y2 = lr ? b.y + b.h / 2 : b.y - 4;
     const mx = (x1 + x2) / 2;
     const my = (y1 + y2) / 2;
-    const path = lr ? `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}` : `M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`;
-    parts.push(`<path d="${path}" fill="none" stroke="${p.muted}" stroke-width="1.8" marker-end="url(#arr)"/>`);
-    if (edge.label) {
-      parts.push(`<rect x="${mx - 54}" y="${my - 12}" width="108" height="20" rx="5" fill="${p.bg}" stroke="${p.border}" stroke-width="0.8"/>`);
-      parts.push(`<text x="${mx}" y="${my + 2}" text-anchor="middle" font-size="11" fill="${p.muted}">${escapeXml(edge.label.slice(0, 22))}</text>`);
-    }
+    const d = lr ? `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}` : `M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`;
+    paths.push(`<path d="${d}" fill="none" stroke="${p.muted}" stroke-width="1.8" marker-end="url(#arr)"/>`);
+    if (edge.label) labels.push({ mx, my, text: edge.label.slice(0, 20) });
   }
-  for (const { x, y, w, h, node } of pos.values()) {
-    const stroke = toneColor(node.tone, p);
-    parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${p.panel}" stroke="${stroke}" stroke-width="2"/>`);
-    const labelLines = wrapLines(node.label, 24, 2);
-    labelLines.forEach((line, i) => {
-      parts.push(`<text x="${x + w / 2}" y="${y + (node.sub ? 26 : 34) + i * 17}" text-anchor="middle" font-size="13.5" font-weight="600" fill="${p.text}">${escapeXml(line)}</text>`);
+  return { paths, labels };
+}
+
+function renderFlowNode({ x, y, w, h, node }, p) {
+  const stroke = toneColor(node.tone, p);
+  const parts = [`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${p.panel}" stroke="${stroke}" stroke-width="2"/>`];
+  const titleLines = wrapLines(node.label, 25, 2);
+  titleLines.forEach((line, i) => {
+    parts.push(`<text x="${x + w / 2}" y="${y + (node.sub ? 25 : 38) + i * 17}" text-anchor="middle" font-size="13.5" font-weight="600" fill="${p.text}">${escapeXml(line)}</text>`);
+  });
+  if (node.sub) {
+    const subStart = y + (titleLines.length > 1 ? 56 : 50);
+    wrapLines(node.sub, 31, 2).forEach((line, i) => {
+      parts.push(`<text x="${x + w / 2}" y="${subStart + i * 14}" text-anchor="middle" font-size="11.5" fill="${p.muted}">${escapeXml(clipLabel(line, 31))}</text>`);
     });
-    if (node.sub) {
-      parts.push(`<text x="${x + w / 2}" y="${y + h - 12}" text-anchor="middle" font-size="11.5" fill="${p.muted}">${escapeXml(node.sub.slice(0, 30))}</text>`);
-    }
   }
-  return svgShell(width, height, p, parts.join(''));
+  return parts.join('');
+}
+
+function svgFlowchart(spec, p) {
+  const { width, height, lr, pos } = layoutFlowchart(spec);
+  const { paths, labels } = renderFlowEdges(spec.edges, pos, lr, p);
+  const nodes = [...pos.values()].map(item => renderFlowNode(item, p));
+  const pills = labels.map(({ mx, my, text }) => {
+    const pillW = Math.min(116, Math.max(56, Math.round(text.length * 6.5 + 16)));
+    return `<rect x="${mx - pillW / 2}" y="${my - 11}" width="${pillW}" height="20" rx="5" fill="${p.bg}" stroke="${p.border}" stroke-width="0.8"/>`
+      + `<text x="${mx}" y="${my + 3}" text-anchor="middle" font-size="11" fill="${p.muted}">${escapeXml(text)}</text>`;
+  });
+  return svgShell(width, height, p, [svgHeader(spec.title, p, width), ...paths, ...nodes, ...pills].join(''));
 }
 
 function assignLayers(nodes, edges) {
@@ -297,49 +347,68 @@ function assignLayers(nodes, edges) {
 }
 
 function svgSequence(spec, p) {
+  const actors = Array.isArray(spec.actors) ? spec.actors : [];
+  const steps = Array.isArray(spec.steps) ? spec.steps : [];
+  if (actors.length < 2) return '';
   const colW = 175;
-  const width = Math.max(540, 64 + spec.actors.length * colW);
+  const width = Math.max(540, 64 + actors.length * colW);
+  const startX = (width - actors.length * colW) / 2;
   const stepH = 48;
-  const height = 128 + spec.steps.length * stepH;
-  const xs = new Map(spec.actors.map((a, i) => [a, 32 + i * colW + colW / 2]));
-  const parts = [svgHeader(spec.title, p)];
-  for (const actor of spec.actors) {
+  const height = 128 + steps.length * stepH;
+  const xs = new Map(actors.map((a, i) => [a, startX + i * colW + colW / 2]));
+  const parts = [svgHeader(spec.title, p, width)];
+  for (const actor of actors) {
     const x = xs.get(actor);
     parts.push(`<rect x="${x - 68}" y="58" width="136" height="34" rx="8" fill="${p.panel}" stroke="${p.accent}" stroke-width="1.6"/>`);
-    parts.push(`<text x="${x}" y="80" text-anchor="middle" font-size="13" font-weight="600" fill="${p.text}">${escapeXml(actor.slice(0, 18))}</text>`);
+    parts.push(`<text x="${x}" y="80" text-anchor="middle" font-size="13" font-weight="600" fill="${p.text}">${escapeXml(clipLabel(actor, 16))}</text>`);
     parts.push(`<line x1="${x}" y1="92" x2="${x}" y2="${height - 24}" stroke="${p.border}" stroke-dasharray="4 4"/>`);
   }
-  spec.steps.forEach((step, idx) => {
-    const y = 124 + idx * stepH;
+  steps.forEach((step, idx) => {
     const x1 = xs.get(step.from);
     const x2 = xs.get(step.to);
+    if (x1 === undefined || x2 === undefined) return;
+    const y = 124 + idx * stepH;
     const dash = step.dashed ? ' stroke-dasharray="5 4"' : '';
-    const mid = (x1 + x2) / 2;
-    parts.push(`<line x1="${x1}" y1="${y}" x2="${x2 + (x2 >= x1 ? -6 : 6)}" y2="${y}" stroke="${step.dashed ? p.me : p.accent}" stroke-width="2"${dash} marker-end="url(#arr)"/>`);
-    parts.push(`<text x="${mid}" y="${y - 8}" text-anchor="middle" font-size="12" fill="${p.text}">${escapeXml(step.label.slice(0, 38))}</text>`);
+    const stroke = step.dashed ? p.me : p.accent;
+    const lbl = clipLabel(step.label, 34);
+    const pillW = Math.min(260, Math.max(64, Math.round(lbl.length * 7.2 + 16)));
+    const mid = x1 === x2 ? x1 + 24 : (x1 + x2) / 2;
+    const pillX = Math.max(8, Math.min(width - pillW - 8, mid - pillW / 2));
+    if (x1 === x2) {
+      parts.push(`<path d="M${x1} ${y - 6} H${x1 + 36} V${y + 8} H${x1 + 6}" fill="none" stroke="${stroke}" stroke-width="2"${dash} marker-end="url(#arr)"/>`);
+    } else {
+      parts.push(`<line x1="${x1}" y1="${y}" x2="${x2 + (x2 >= x1 ? -6 : 6)}" y2="${y}" stroke="${stroke}" stroke-width="2"${dash} marker-end="url(#arr)"/>`);
+    }
+    parts.push(`<rect x="${pillX}" y="${y - 21}" width="${pillW}" height="17" rx="4" fill="${p.bg}"/>`);
+    parts.push(`<text x="${pillX + pillW / 2}" y="${y - 8}" text-anchor="middle" font-size="12" fill="${p.text}">${escapeXml(lbl)}</text>`);
   });
   return svgShell(width, height, p, parts.join(''));
 }
 
 function svgTable(spec, p) {
-  const colW = Math.max(160, Math.floor(820 / spec.columns.length));
-  const width = 56 + colW * spec.columns.length;
+  const cols = Array.isArray(spec.columns) ? spec.columns : [];
+  if (!cols.length) return '';
+  const rows = Array.isArray(spec.rows) ? spec.rows : [];
+  const colW = Math.max(160, Math.floor(820 / cols.length));
+  const width = 56 + colW * cols.length;
   const rowH = 44;
-  const height = 112 + spec.rows.length * rowH;
-  const parts = [svgHeader(spec.title, p)];
-  spec.columns.forEach((col, ci) => {
+  const height = 112 + rows.length * rowH;
+  const headChars = Math.max(10, Math.floor((colW - 28) / 8));
+  const cellChars = Math.max(10, Math.floor((colW - 28) / 7.5));
+  const parts = [svgHeader(spec.title, p, width)];
+  cols.forEach((col, ci) => {
     const x = 28 + ci * colW;
     const hi = ci === spec.highlightCol;
     parts.push(`<rect x="${x}" y="56" width="${colW - 4}" height="38" rx="6" fill="${hi ? p.accent : p.soft}"/>`);
-    parts.push(`<text x="${x + 12}" y="80" font-size="13" font-weight="700" fill="${hi ? p.bg : p.text}">${escapeXml(col.slice(0, 24))}</text>`);
+    parts.push(`<text x="${x + 12}" y="80" font-size="13" font-weight="700" fill="${hi ? p.bg : p.text}">${escapeXml(clipLabel(col, headChars))}</text>`);
   });
-  spec.rows.forEach((row, ri) => {
+  rows.forEach((row, ri) => {
     const y = 100 + ri * rowH;
-    row.forEach((cell, ci) => {
+    cols.forEach((_, ci) => {
       const x = 28 + ci * colW;
       const hi = ci === spec.highlightCol;
       parts.push(`<rect x="${x}" y="${y}" width="${colW - 4}" height="${rowH - 4}" rx="6" fill="${p.panel}" stroke="${hi ? p.accent : p.border}" stroke-width="${hi ? 1.5 : 1}"/>`);
-      const lines = wrapLines(cell, Math.floor((colW - 20) / 7), 2);
+      const lines = wrapLines(row?.[ci] ?? '', cellChars, 2);
       lines.forEach((l, li) => {
         parts.push(`<text x="${x + 12}" y="${y + 18 + li * 15}" font-size="12.5" font-weight="${ci === 0 ? 600 : 400}" fill="${p.text}">${escapeXml(l)}</text>`);
       });
@@ -355,17 +424,18 @@ function svgMatrix(spec, p) {
   const qH = 178;
   const ox = 64;
   const oy = 64;
-  const parts = [svgHeader(spec.title, p)];
+  const items = Array.isArray(spec.items) ? spec.items : [];
+  const parts = [svgHeader(spec.title, p, width)];
   const coords = [[ox, oy], [ox + qW + 12, oy], [ox, oy + qH + 12], [ox + qW + 12, oy + qH + 12]];
   coords.forEach(([x, y], qi) => {
     parts.push(`<rect x="${x}" y="${y}" width="${qW}" height="${qH}" rx="10" fill="${p.panel}" stroke="${qi === 0 ? p.me : p.border}" stroke-width="${qi === 0 ? 1.8 : 1}"/>`);
-    parts.push(`<text x="${x + 14}" y="${y + 24}" font-size="12" font-weight="700" fill="${p.muted}">${escapeXml(spec.quadrants[qi])}</text>`);
-    const qItems = spec.items.filter(it => it.quadrant === qi).slice(0, 4);
+    parts.push(`<text x="${x + 14}" y="${y + 24}" font-size="12" font-weight="700" fill="${p.muted}">${escapeXml(clipLabel(spec.quadrants?.[qi] ?? '', 36))}</text>`);
+    const qItems = items.filter(it => it.quadrant === qi).slice(0, 4);
     qItems.forEach((it, idx) => {
       const iy = y + 38 + idx * 32;
       const stroke = toneColor(it.tone, p);
       parts.push(`<rect x="${x + 12}" y="${iy}" width="${qW - 24}" height="26" rx="6" fill="${p.soft}" stroke="${stroke}" stroke-width="1.2"/>`);
-      parts.push(`<text x="${x + 22}" y="${iy + 17}" font-size="12.5" fill="${p.text}">${escapeXml(it.label.slice(0, 38))}</text>`);
+      parts.push(`<text x="${x + 22}" y="${iy + 17}" font-size="12.5" fill="${p.text}">${escapeXml(clipLabel(it.label, 34))}</text>`);
     });
   });
   parts.push(`<text x="${ox + qW}" y="${height - 14}" text-anchor="middle" font-size="12" font-weight="600" fill="${p.muted}">${escapeXml(spec.xLabel)} →</text>`);
@@ -374,24 +444,26 @@ function svgMatrix(spec, p) {
 }
 
 function svgPhases(spec, p) {
-  const cardW = 216;
+  const phases = Array.isArray(spec.phases) ? spec.phases : [];
+  if (!phases.length) return '';
+  const cardW = 260;
   const gap = 22;
-  const width = Math.max(520, 56 + spec.phases.length * cardW + (spec.phases.length - 1) * gap);
-  const maxItems = Math.max(2, ...spec.phases.map(ph => ph.items.length));
+  const width = Math.max(540, 56 + phases.length * cardW + (phases.length - 1) * gap);
+  const maxItems = Math.max(2, ...phases.map(ph => (ph.items ?? []).length));
   const cardH = 82 + maxItems * 26;
   const height = 84 + cardH;
-  const parts = [svgHeader(spec.title, p)];
-  spec.phases.forEach((phase, idx) => {
+  const parts = [svgHeader(spec.title, p, width)];
+  phases.forEach((phase, idx) => {
     const x = 28 + idx * (cardW + gap);
     const y = 60;
     const stroke = toneColor(phase.tone, p);
     parts.push(`<rect x="${x}" y="${y}" width="${cardW}" height="${cardH}" rx="10" fill="${p.panel}" stroke="${stroke}" stroke-width="2"/>`);
-    parts.push(`<text x="${x + 14}" y="${y + 26}" font-size="14" font-weight="700" fill="${p.text}">${escapeXml(phase.title.slice(0, 26))}</text>`);
-    if (phase.subtitle) parts.push(`<text x="${x + 14}" y="${y + 45}" font-size="12" fill="${p.muted}">${escapeXml(phase.subtitle.slice(0, 30))}</text>`);
-    phase.items.forEach((item, ii) => {
-      parts.push(`<text x="${x + 14}" y="${y + 72 + ii * 24}" font-size="12.5" fill="${p.text}">• ${escapeXml(item.slice(0, 28))}</text>`);
+    parts.push(`<text x="${x + 14}" y="${y + 26}" font-size="14" font-weight="700" fill="${p.text}">${escapeXml(clipLabel(phase.title, 25))}</text>`);
+    if (phase.subtitle) parts.push(`<text x="${x + 14}" y="${y + 45}" font-size="12" fill="${p.muted}">${escapeXml(clipLabel(phase.subtitle, 30))}</text>`);
+    (phase.items ?? []).forEach((item, ii) => {
+      parts.push(`<text x="${x + 14}" y="${y + 72 + ii * 24}" font-size="12.5" fill="${p.text}">• ${escapeXml(clipLabel(item, 30))}</text>`);
     });
-    if (idx < spec.phases.length - 1) {
+    if (idx < phases.length - 1) {
       parts.push(`<line x1="${x + cardW + 3}" y1="${y + cardH / 2}" x2="${x + cardW + gap - 5}" y2="${y + cardH / 2}" stroke="${p.muted}" stroke-width="2" marker-end="url(#arr)"/>`);
     }
   });
@@ -434,7 +506,9 @@ export class VisualEngine {
     }
     if (selection?.text) sections.push(`## ${en ? 'SELECTED EXCERPT' : 'TRECHO SELECIONADO'}\n${selection.text.slice(0, 2000)}`);
     if (previous) sections.push(`## ${en ? 'PREVIOUS VISUAL TO REFINE' : 'VISUAL ANTERIOR PARA AJUSTAR'}\n${JSON.stringify(previous.spec)}`);
-    const kindHint = kind && kind !== 'auto' ? (en ? ` You MUST use "kind": "${kind}".` : ` Use obrigatoriamente "kind": "${kind}".`) : '';
+    const normalizedKind = canonicalKind(kind);
+    const safeKind = ALLOWED_KINDS.has(normalizedKind) ? normalizedKind : 'auto';
+    const kindHint = safeKind !== 'auto' ? (en ? ` You MUST use "kind": "${safeKind}".` : ` Use obrigatoriamente "kind": "${safeKind}".`) : '';
     const defaultReq = en ? 'Create an executive diagram summarizing the current topic.' : 'Crie um diagrama executivo resumindo o ponto atual da conversa.';
     sections.push(`## ${en ? 'VISUAL REQUEST' : 'PEDIDO DO VISUAL'}\n${clean(promptText, 800) || defaultReq}${kindHint}`);
 

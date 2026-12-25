@@ -273,9 +273,11 @@ export function splitMarkdown(raw, maxChars) {
   });
 }
 
-/** Um arquivo e confidencial se qualquer nivel do caminho for a pasta reservada. */
+/** Um arquivo e confidencial se qualquer nivel do caminho for a pasta reservada ou vier do Vault inteiro. */
 export function isConfidential(label) {
-  return label.normalize('NFKC').toLowerCase().split(/[/\\]/).includes(CONFIDENTIAL_DIR);
+  const norm = String(label ?? '').normalize('NFKC').toLowerCase();
+  const parts = norm.split(/[/\\]/);
+  return parts.includes(CONFIDENTIAL_DIR) || parts[0] === 'vault';
 }
 
 const digest = value => createHash('sha256').update(value).digest('hex');

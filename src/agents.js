@@ -9,6 +9,7 @@ import { HttpError } from './http-app.js';
 import { isConfidential } from './kb.js';
 import { ensureDirectory, containsSecret, writeAtomic } from './knowledge-sync.js';
 import { buildMeetingNote, slugify } from './minutes.js';
+import { redactForRemote } from './egress-guard.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -214,17 +215,33 @@ function looksLikeSecretWord(word) {
  * então o filtro de atribuição não pega. Heurística: palavra de credencial seguida, em até 6 palavras, de algo com cara de valor.
  * `expectValue` marca a fala que termina anunciando o valor ("a senha é"): a seguinte também sai.
  */
+const TRAILING_VERBS = new Set(['e', 'is', 'era', 'sera', 'foi', 'igual', 'equals', 'seria']);
+
+function foldSpokenWord(word) {
+  return String(word ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+}
+
+function isSpokenCue(words, index) {
+  const word = foldSpokenWord(words[index]);
+  if (SPOKEN_KEYWORD.test(word)) return true;
+  return SPOKEN_PAIR.test(word) && SPOKEN_KEYWORD.test(foldSpokenWord(words[index + 1]));
+}
+
+function announcesTrailingValue(words, index) {
+  if (index === words.length - 1) return true;
+  return words.length - index <= 3 && TRAILING_VERBS.has(foldSpokenWord(words.at(-1)));
+}
+
+const SPEAKER_PREFIX = /^- (?:eu|eles):\s*/;
+const WHITESPACE = /\s+/;
+
 export function spokenCredential(line) {
-  const words = String(line).replace(/^- (eu|eles):\s*/, '').split(/\s+/).filter(Boolean);
-  const fold = word => word.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+  const words = String(line).replace(SPEAKER_PREFIX, '').split(WHITESPACE).filter(Boolean);
   let expectValue = false;
   for (let i = 0; i < words.length; i += 1) {
-    const word = fold(words[i]);
-    if (!SPOKEN_KEYWORD.test(word) && !(SPOKEN_PAIR.test(word) && SPOKEN_KEYWORD.test(fold(words[i + 1] ?? '')))) continue;
-    const rest = words.slice(i + 1, i + 7);
-    if (rest.some(looksLikeSecretWord)) return { drop: true, expectValue: false };
-    const last = fold(words.at(-1));
-    if (i === words.length - 1 || (words.length - i <= 3 && /^(e|is|era|sera|foi|igual|equals|seria)$/.test(last))) expectValue = true;
+    if (!isSpokenCue(words, i)) continue;
+    if (words.slice(i + 1, i + 7).some(looksLikeSecretWord)) return { drop: true, expectValue: false };
+    if (announcesTrailingValue(words, i)) expectValue = true;
   }
   return { drop: false, expectValue };
 }
@@ -247,16 +264,27 @@ function contextBlock(allRefs, { knowledgeRoot, home, safe }) {
     intro: `Só as referências: o texto dos trechos não vai junto. Abra a fonte, se precisar${where}.${hidden}` };
 }
 
-const removeSecrets = (lines, tally) => lines.filter(line => {
-  if (!containsSecret(line)) return true;
-  tally.redacted += 1;
-  return false;
-});
+const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const PEM_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/;
+
+function removeSecrets(lines, tally) {
+  let inPem = false;
+  return lines.filter(line => {
+    if (PEM_BEGIN.test(line)) { inPem = !PEM_END.test(line); tally.redacted += 1; return false; }
+    if (inPem) { if (PEM_END.test(line)) inPem = false; tally.redacted += 1; return false; }
+    if (!containsSecret(line)) return true;
+    tally.redacted += 1;
+    return false;
+  });
+}
 
 // Fala ditada não tem ":" nem "=": além do filtro padrão, a heurística de senha falada, e a linha depois de "a senha é" cai junto.
 function removeSpokenSecrets(lines, tally) {
   let suspectNext = false;
+  let inPem = false;
   return lines.filter(line => {
+    if (PEM_BEGIN.test(line)) { inPem = !PEM_END.test(line); tally.redacted += 1; return false; }
+    if (inPem) { if (PEM_END.test(line)) inPem = false; tally.redacted += 1; return false; }
     const { drop, expectValue } = spokenCredential(line);
     const out = drop || suspectNext || containsSecret(line);
     suspectNext = expectValue;
@@ -265,11 +293,17 @@ function removeSpokenSecrets(lines, tally) {
   });
 }
 
+function scrubRenderedText(text, tally) {
+  const res = redactForRemote(text);
+  tally.redacted += res.redacted;
+  return res.text;
+}
+
 function radarBlock(data, at, tally) {
   const note = buildMeetingNote({ state: data.state ?? {}, at });
   tally.redacted += note.redacted;
   const parts = noteBlocks(note);
-  return note.sections > 0 ? { id: 'radar', title: 'Resumo do Radar', text: parts.map(part => part.replace(/^## /, '### ')).join('\n\n'), lines: countItems(parts.join('\n')) } : null;
+  return note.sections > 0 ? { id: 'radar', title: 'Resumo do Radar', text: scrubRenderedText(parts.map(part => part.replace(/^## /, '### ')).join('\n\n'), tally), lines: countItems(parts.join('\n')) } : null;
 }
 
 function answersBlock(data, at, tally) {
@@ -278,7 +312,7 @@ function answersBlock(data, at, tally) {
   const note = buildMeetingNote({ state: {}, answers: allowed, at });
   tally.redacted += note.redacted;
   const parts = noteBlocks(note);
-  return note.sections > 0 ? { id: 'answers', title: 'Respostas do copiloto', text: parts.slice(1).join('\n\n'), lines: countItems(parts.join('\n')),
+  return note.sections > 0 ? { id: 'answers', title: 'Respostas do copiloto', text: scrubRenderedText(parts.slice(1).join('\n\n'), tally), lines: countItems(parts.join('\n')),
     omittedConfidential: answers.length - allowed.length } : null;
 }
 
@@ -287,7 +321,8 @@ function transcriptBlock(data, minutes, now, tally) {
   const reference = data.capturing ? now : Math.max(0, ...entries.map(entry => entry.at ?? 0));
   const lines = removeSpokenSecrets(entries
     .filter(entry => typeof entry.text === 'string' && entry.text.trim() && (entry.at ?? 0) >= reference - minutes * 60_000)
-    .map(entry => `- ${entry.speaker === 'me' ? 'eu' : 'eles'}: ${oneLine(entry.text, 600)}`), tally);
+    .map(entry => `- ${entry.speaker === 'me' ? 'eu' : 'eles'}: ${oneLine(entry.text, 600)}`), tally)
+    .map(line => scrubRenderedText(line, tally));
   return lines.length > 0 ? { id: 'transcript', title: `Últimas falas (${minutes} min)`, lines, dropped: 0 } : null;
 }
 
@@ -436,7 +471,7 @@ export class AgentService {
     const raw = typeof payload?.instruction === 'string' ? payload.instruction : '';
     const instruction = raw.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
     if (!instruction || raw.length > LIMITS.maxInstruction) throw bad(`Escreva a instrução para o agente (de 1 a ${LIMITS.maxInstruction} caracteres).`);
-    if (containsSecret(instruction)) throw bad('A instrução parece conter uma senha ou chave. Tire-a do texto: nada disso vai para um agente.', 'secret_in_instruction');
+    if (containsSecret(instruction) || spokenCredential(instruction).drop) throw bad('A instrução parece conter uma senha ou chave. Tire-a do texto: nada disso vai para um agente.', 'secret_in_instruction');
     const agent = this.config.agents.find(item => item.id === payload.agentId);
     if (!agent) throw bad('Agente desconhecido.', 'unknown_agent');
     const include = payload.include;

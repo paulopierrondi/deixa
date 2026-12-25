@@ -4,13 +4,21 @@ import { randomUUID } from 'node:crypto';
 import { ECHO_DEFAULTS, echoVerdict } from './echo.js';
 
 export function abortable(promise, signal) {
-  signal.throwIfAborted();
+  if (signal.aborted) {
+    Promise.resolve(promise).catch(() => {});
+    signal.throwIfAborted();
+  }
   return new Promise((resolve, reject) => {
     const abort = () => reject(signal.reason);
     signal.addEventListener('abort', abort, { once: true });
     Promise.resolve(promise).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
+
+const emptyStats = () => ({
+  segments: 0, answers: 0, asrErrors: 0, insightRuns: 0, briefings: 0, insightErrors: 0,
+  droppedSegments: 0, prunedEntries: 0, cancelledSegments: 0, echoSuppressed: 0,
+});
 
 /** Falhas de transcrição seguidas a partir das quais a UI avisa que a transcrição parou. */
 export const ASR_STALL_STREAK = 3;
@@ -39,8 +47,7 @@ export class MeetingSession extends EventEmitter {
     this.transcript = [];
     this.answers = [];
     this.transcriptChars = 0;
-    this.stats = { segments: 0, answers: 0, asrErrors: 0, insightRuns: 0, briefings: 0, insightErrors: 0,
-      droppedSegments: 0, prunedEntries: 0, cancelledSegments: 0, echoSuppressed: 0 };
+    this.stats = emptyStats();
     this.phase = 'preparing';
     this.asrStreak = 0;
     this.lastAutoAnswerAt = 0;
@@ -63,10 +70,18 @@ export class MeetingSession extends EventEmitter {
   }
 
   stop({ discard = false } = {}) {
+    const neverCaptured = this.phase === 'idle' || this.phase === 'preparing';
     this.stats.cancelledSegments += this.asrPending;
     this.cancel();
-    this.phase = discard ? 'idle' : 'review';
-    if (discard) { this.transcript = []; this.answers = []; this.transcriptChars = 0; }
+    this.phase = (discard || neverCaptured) ? 'idle' : 'review';
+    if (discard) {
+      this.transcript = [];
+      this.answers = [];
+      this.transcriptChars = 0;
+      this.stats = emptyStats();
+      this.asrStreak = 0;
+      this.lastAutoAnswerAt = 0;
+    }
     this.emit('status');
   }
 

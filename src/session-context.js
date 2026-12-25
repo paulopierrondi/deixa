@@ -11,33 +11,50 @@ export function resolveMode(mode) {
   return MODES.includes(mode) ? mode : 'geral';
 }
 
-export function openingClarification() {
-  return {
-    id: 'opening-focus',
-    question: 'Qual o foco principal desta conversa?',
-    options: ['Fechar decisão', 'Qualificar cliente', 'Alinhar arquitetura', 'Estudo / descoberta'],
-    why: 'Com o objetivo claro, o Radar filtra ruído e sugere perguntas certeiras.',
-    at: Date.now(),
-  };
+export function openingClarification(locale = 'pt-BR') {
+  const en = String(locale ?? '').trim().toLowerCase().startsWith('en');
+  return en
+    ? {
+        id: 'opening-focus',
+        question: 'What is the main focus of this call?',
+        options: ['Close a decision', 'Qualify client', 'Align architecture', 'Study / discovery'],
+        why: 'With a clear goal, Radar filters out noise and suggests sharper questions.',
+        at: Date.now(),
+      }
+    : {
+        id: 'opening-focus',
+        question: 'Qual o foco principal desta conversa?',
+        options: ['Fechar decisão', 'Qualificar cliente', 'Alinhar arquitetura', 'Estudo / descoberta'],
+        why: 'Com o objetivo claro, o Radar filtra ruído e sugere perguntas certeiras.',
+        at: Date.now(),
+      };
 }
 
 /**
  * Avalia objetivamente se o Radar ja tem contexto suficiente para insights estrategicos.
  * Sem contexto (frio), evita chutar insights rasos e oferece uma calibracao de 1 clique.
  */
-export function evaluateReadiness(state, { transcriptCount = 0, attachmentsCount = 0, matchedContext = 0 } = {}) {
-  let score = 0;
-  const missing = [];
-  if (state.theme || state.goal) score += 2;
-  else missing.push('tema ou objetivo');
-  if (state.agenda.length > 0 || state.clarifications.length > 0 || state.focusTopic) score += 1;
-  if (attachmentsCount > 0 || matchedContext > 0) score += 1;
-  if (transcriptCount >= 10) score += 2;
-  else if (transcriptCount >= 4) score += 1;
-  else missing.push('mais contexto da conversa');
+function hasSecondaryContext(state) {
+  return state.agenda.length > 0 || state.clarifications.length > 0 || Boolean(state.focusTopic);
+}
 
+function transcriptReadinessBonus(transcriptCount, missing) {
+  if (transcriptCount >= 10) return 2;
+  if (transcriptCount >= 4) return 1;
+  missing.push('mais contexto da conversa');
+  return 0;
+}
+
+export function evaluateReadiness(state, { transcriptCount = 0, attachmentsCount = 0, matchedContext = 0 } = {}) {
+  const missing = [];
+  const hasCore = Boolean(state.theme || state.goal);
+  if (!hasCore) missing.push('tema ou objetivo');
+  const score = (hasCore ? 2 : 0)
+    + (hasSecondaryContext(state) ? 1 : 0)
+    + (attachmentsCount > 0 || matchedContext > 0 ? 1 : 0)
+    + transcriptReadinessBonus(transcriptCount, missing);
   const level = score >= 3 ? 'ready' : score >= 1 ? 'partial' : 'cold';
-  const needsCalibration = level !== 'ready' && !state.mutedClarifications && !state.theme && !state.goal;
+  const needsCalibration = level !== 'ready' && !state.mutedClarifications && !hasCore;
   return { level, score, missing, needsCalibration };
 }
 
@@ -110,11 +127,11 @@ export class SessionContext {
   }
 
   /** Oferece calibracao inicial quando o Radar esta ligado mas ainda sem tema/objetivo. */
-  ensureOpeningQuestion(metrics) {
+  ensureOpeningQuestion(metrics, locale = 'pt-BR') {
     if (this.mutedClarifications || this.pendingClarification || this.askedCount > 0) return this.pendingClarification;
     const readiness = evaluateReadiness(this, metrics);
     if (!readiness.needsCalibration) return null;
-    const open = openingClarification();
+    const open = openingClarification(locale);
     if (this.dismissedQuestions.has(open.question.toLowerCase())) return null;
     this.pendingClarification = open;
     this.askedCount += 1;

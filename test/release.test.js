@@ -4,8 +4,8 @@ import { createReleaseManifest, assertPublicContent } from '../scripts/release-m
 
 test('manifesto F0 alinha versões e exclui bases pessoais/env/logs/outputs', async () => {
   const manifest = await createReleaseManifest(new URL('..', import.meta.url).pathname);
-  assert.equal(manifest.version, '0.5.0');
-  assert.equal(manifest.build, '27');
+  assert.equal(manifest.version, '0.6.0');
+  assert.equal(manifest.build, '28');
   assert.equal(manifest.distributionReady, false);
   assert.ok(manifest.files.some(file => file.path === 'src/server.js'));
   for (const file of manifest.files) {

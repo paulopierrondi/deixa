@@ -84,7 +84,7 @@ export function nativeState(state, mark, marks) {
     automatic: Boolean(state?.autopilot?.enabled) };
 }
 
-// --- Saber o que está acontecendo (bloco 2) ---
+// --- Saber o que está acontecendo (AGE-5436, bloco 2) ---
 
 export const OFFLINE_MESSAGE = 'Sem conexão com a Deixa local. Reabra a janela se continuar.';
 export const TOAST_TTL_MS = 7000;
@@ -130,13 +130,17 @@ export function count(n, one, many) {
   return `${n} ${plural(n, one, many)}`;
 }
 
+function statusPhasePt(state) {
+  if (state?.demo) return 'call de exemplo (RAM)';
+  if (state?.phase === 'preparing') return 'preparando a transcrição local…';
+  if (state?.nextCapturing) return 'capturando a próxima, transcrevendo o fim da anterior';
+  if (state?.finishing) return 'microfone fechado, transcrevendo as últimas falas';
+  return state?.capturing ? 'capturando' : 'parado';
+}
+
 export function statusLine(state) {
   const stats = state?.stats ?? {};
-  const parts = [];
-  if (state?.phase === 'preparing') parts.push('preparando a transcrição local…');
-  else if (state?.nextCapturing) parts.push('capturando a próxima, transcrevendo o fim da anterior');
-  else if (state?.finishing) parts.push('microfone fechado, transcrevendo as últimas falas');
-  else parts.push(state?.capturing ? 'capturando' : 'parado');
+  const parts = [statusPhasePt(state)];
   if (state?.asrPending > 0) parts.push(`${state.asrPending} na fila`);
   if (state?.answering) parts.push('respondendo');
   parts.push(count(stats.segments ?? 0, 'fala', 'falas'), count(stats.answers ?? 0, 'resposta', 'respostas'));
@@ -157,8 +161,98 @@ export function footerLine(state, now = Date.now()) {
   const model = cfg.provider === 'ollama' ? `Modelo local ${cfg.model}${localModelNote(cfg)}` : `Modelo ${cfg.provider}:${cfg.model}`;
   const base = chunks === 0 ? 'base vazia' : `${count(chunks, 'trecho', 'trechos')} na base`;
   const echoes = state?.stats?.echoSuppressed;
-  const vault = vaultNote(state?.knowledgeSync, now);
-  return `${model} · ${base}${vault ? ` · ${vault}` : ''} · transcrição local${echoes ? ` · ${echoes} eco(s) do alto-falante ocultos` : ''}`;
+  const syncVault = vaultNote(state?.knowledgeSync, now);
+  const fullVault = vaultIndexNote(state?.vault);
+  const vaultParts = [syncVault, fullVault].filter(Boolean).join(' · ');
+  return `${model} · ${base}${vaultParts ? ` · ${vaultParts}` : ''} · transcrição local${echoes ? ` · ${echoes} eco(s) do alto-falante ocultos` : ''}`;
+}
+
+/** Resumo do índice híbrido do Vault inteiro (FTS5 + vetores) no rodapé; vazio quando desligado. */
+export function vaultIndexNote(vault) {
+  if (!vault?.enabled) return '';
+  if (vault.error) return 'Vault inteiro indisponível';
+  if (vault.indexing) return 'indexando Vault…';
+  if ((vault.files ?? 0) > 0) return `Vault: ${Number(vault.files).toLocaleString('pt-BR')} notas`;
+  if ((vault.chunks ?? 0) > 0) return `Vault: ${count(vault.chunks, 'trecho', 'trechos')}`;
+  return '';
+}
+
+/** Duração da chamada ativa em formato tabular (`00:42` ou `1:05:12`). */
+export function formatElapsedTimer(startedAt, now = Date.now()) {
+  if (!Number.isFinite(startedAt) || startedAt <= 0) return '00:00';
+  const totalSec = Math.max(0, Math.floor((now - startedAt) / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
+/** Conta quantos recursos opcionais da sessão estão ligados para resumir no botão Ajustes. */
+export function activeSwitchesCount(state) {
+  const view = featureView(state);
+  return [view.autoAnswer, view.insights, view.liveContext, view.steering, view.lightMode].filter(Boolean).length;
+}
+
+const TEXT_FIELD = 'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]),textarea,select,[contenteditable]';
+
+/** ⌘1–⌘4 / Ctrl+1–Ctrl+4 alterna a visão dos painéis em janela estreita (Tudo, Falas, Resposta, Radar). */
+export function panelViewShortcut(event) {
+  if (!(event?.metaKey || event?.ctrlKey) || event.altKey || event.shiftKey || event.repeat) return null;
+  if (event.target?.closest?.(TEXT_FIELD)) return null;
+  const views = { '1': 'all', '2': 'transcript', '3': 'answer', '4': 'radar' };
+  return views[String(event.key ?? '')] ?? null;
+}
+
+/** Tecla `?` fora de campos de texto abre a folha de atalhos de teclado. */
+export function isShortcutsKey(event) {
+  if (!event || event.key !== '?' || event.metaKey || event.ctrlKey || event.altKey || event.repeat) return false;
+  return !event.target?.closest?.(TEXT_FIELD);
+}
+
+/** Tecla `/` fora de campos de texto leva o foco direto para o campo de pergunta. */
+export function isFocusAskKey(event) {
+  if (!event || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.repeat) return false;
+  return !event.target?.closest?.(TEXT_FIELD);
+}
+
+/** Rótulos com contagem discreta nos filtros da transcrição (`Todos (7)`, `Eles (4)`…). */
+export function formatFilterCounts(counts = {}, locale = 'pt-BR') {
+  const en = String(locale ?? '').trim().toLowerCase().startsWith('en');
+  const names = en
+    ? { all: 'All', remote: 'Them', me: 'Me', attachment: 'Files' }
+    : { all: 'Todos', remote: 'Eles', me: 'Eu', attachment: 'Anexos' };
+  const label = (key) => {
+    const n = Number(counts[key] ?? 0);
+    return n > 0 ? `${names[key]} (${n})` : names[key];
+  };
+  return { all: label('all'), remote: label('remote'), me: label('me'), attachment: label('attachment') };
+}
+
+/** Rótulos com contagens vivas nas pílulas de seção do Radar. */
+export function formatRadarTabCounts(counts = {}, locale = 'pt-BR') {
+  const en = String(locale ?? '').trim().toLowerCase().startsWith('en');
+  const names = en
+    ? { all: 'All', context: 'Context', steer: 'Steer', cards: 'Cards', produced: 'Notes' }
+    : { all: 'Tudo', context: 'Contexto', steer: 'Conduzir', cards: 'Cartões', produced: 'Produzido' };
+  const label = (key) => {
+    const n = Number(counts[key] ?? 0);
+    return key !== 'all' && n > 0 ? `${names[key]} (${n})` : names[key];
+  };
+  return {
+    all: label('all'),
+    context: label('context'),
+    steer: label('steer'),
+    cards: label('cards'),
+    produced: label('produced'),
+  };
+}
+
+/** Resumo compacto de Tema e Foco quando já há contexto salvo no Radar. */
+export function radarBriefSummary(ctx) {
+  const theme = String(ctx?.theme ?? '').trim();
+  const goal = String(ctx?.goal ?? '').trim();
+  return { hasContent: Boolean(theme || goal), theme, goal };
 }
 
 /** Idade em PT-BR: "agora", "há 1 min", "há 3 horas", "há 2 dias". */
@@ -192,7 +286,7 @@ export function reloadMessage(result, synced) {
   return down ? `${head} (${count(chunks, 'trecho', 'trechos')}).` : `${head}.`;
 }
 
-// --- Salvar na base (fatia C) ---
+// --- Salvar na base (AGE-5436, fatia C) ---
 
 /** O Radar não registrou nada (nem assunto nem cartão): salvar vai extrair antes, se houver modelo local. */
 export function radarEmpty(state) {
@@ -277,7 +371,7 @@ export function asrStalledAlert(state) {
   return state?.capturing && state.asrStalled ? 'A transcrição parou: as falas novas não estão chegando.' : null;
 }
 
-// --- Resposta legível na call (bloco 3) ---
+// --- Resposta legível na call (AGE-5436, bloco 3) ---
 
 /** Enquanto a resposta não chega: nada de streaming falso, só o tempo de espera. */
 export function answerWaitLabel(seconds, modelState = null) {
@@ -389,21 +483,14 @@ export function previousAnswer({ question, text }) {
   return body ? { question: String(question ?? '').trim(), text: body } : null;
 }
 
-const FIELD = 'input,textarea,select,[contenteditable]';
-
-/**
- * ⌘↵ / Ctrl+↵ responde à última fala: 'submit'. Tecla segurada não repete a pergunta
- * ('swallow': nem o envio implícito do campo passa) e o atalho não invade outro
- * campo de texto, como o "Assunto" do radar (null).
- */
 export function shortcutAction(event, askForm) {
   if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return null;
-  const field = event.target?.closest?.(FIELD);
+  const field = event.target?.closest?.(TEXT_FIELD);
   if (field && !askForm?.contains?.(field)) return null;
   return event.repeat ? 'swallow' : 'submit';
 }
 
-// --- Acabamento (bloco 4) ---
+// --- Acabamento (AGE-5436, bloco 4) ---
 
 /** Cabeçalho do radar: contagens com plural certo. */
 export function radarMetaLine(state) {
@@ -460,9 +547,10 @@ export function resumeLabel(unread) {
 /** O que há para exportar agora; o resto fica desabilitado com a razão no title. */
 export function exportView(state) {
   const entries = state?.transcriptEntries ?? 0;
-  const answers = state?.stats?.answers ?? 0;
-  const briefings = state?.stats?.briefings ?? 0;
-  return { transcript: entries > 0, answers: answers > 0, minutes: entries > 0 || answers > 0 || briefings > 0 };
+  const answers = state?.answerEntries ?? state?.stats?.answers ?? 0;
+  const briefings = state?.briefings?.length ?? state?.stats?.briefings ?? 0;
+  const manualRadar = radarHasContent(state?.insights);
+  return { transcript: entries > 0, answers: answers > 0, minutes: entries > 0 || answers > 0 || briefings > 0 || manualRadar };
 }
 
 /**
@@ -706,4 +794,17 @@ export function engineTagLabel(engine, fallbackReason) {
 export function actionTagLabel(action) {
   const map = { insight: 'Insight', rebut: 'Objeção', summarize: 'Resumo', custom: 'Pedido', answer: 'Resposta' };
   return map[action] ?? 'Resposta';
+}
+
+/** Rótulos e contadores vivos das abas de janela estreita (#panel-tabs) em PT-BR e EN. */
+export function formatPanelTabLabels({ turns = 0, hasUnreadAnswer = false, radarCount = 0 } = {}, locale = 'pt-BR') {
+  const en = String(locale ?? '').toLowerCase().startsWith('en');
+  const turnsBase = en ? 'Turns' : 'Falas';
+  const ansBase = en ? 'Answer' : 'Resposta';
+  return {
+    all: en ? 'All' : 'Tudo',
+    transcript: turns > 0 ? `${turnsBase} (${turns})` : turnsBase,
+    answer: hasUnreadAnswer ? `${ansBase} ●` : ansBase,
+    radar: radarCount > 0 ? `Radar (${radarCount})` : 'Radar',
+  };
 }

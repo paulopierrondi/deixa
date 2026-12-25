@@ -50,7 +50,7 @@ const ASR_RESTART_GAP_MS = 60000;
 const ASR_FEED = 2; // poucos em voo: se o Whisper cair, quase tudo ainda esta na fila
 const PROBE_FAILURES_TO_WARN = 5;
 
-/** Modo leve: menos memoria e menos precisao; so liga por escolha de quem usa. */
+/** Modo leve (AGE-5648): menos memoria e menos precisao; so liga por escolha de quem usa. */
 export const LIGHT_MODEL = 'llama3.1:8b';
 const ANSWER_BUDGET_MS = 35_000;
 const LOAD_BUDGET_MS = 30_000; // Folga para o modelo carregar com o Mac disputado; normal: 3-7 s.
@@ -318,7 +318,7 @@ class MeetingRuntime extends EventEmitter {
 
   onDraft(speaker, draft) {
     if (draft.ready) { this.drafts.ready(speaker); return; }
-    if (!this.session.capturing) return;
+    if (!this.session.capturing || this.finishTask) return;
     this.showDraft(speaker, this.drafts.update(speaker, draft));
   }
 
@@ -439,7 +439,7 @@ class MeetingRuntime extends EventEmitter {
     if (typeof insights === 'boolean' && insights !== this.features.insights) {
       this.features.insights = insights;
       if (insights) {
-        this.context.ensureOpeningQuestion(this.readinessMetrics());
+        this.context.ensureOpeningQuestion(this.readinessMetrics(), this.locale);
         this.send('context:state', this.context.snapshot(this.readinessMetrics()));
       }
       if (this.session.capturing) {
@@ -610,6 +610,7 @@ class MeetingRuntime extends EventEmitter {
   /** Adiciona print ou arquivo em RAM ancorado na fala (ou global) com extracao OCR/PDF local. */
   async addAttachment(payload) {
     if (this.next) throw new HttpError(409, 'A reunião anterior ainda está terminando. Anexe de novo em alguns segundos.');
+    const epoch = this.session.epoch;
     const anchor = payload.anchorSegmentId
       ? this.session.transcript.find(entry => entry.id === payload.anchorSegmentId)
       : this.session.transcript.at(-1);
@@ -622,10 +623,15 @@ class MeetingRuntime extends EventEmitter {
         anchorSegmentId: payload.global ? null : (payload.anchorSegmentId ?? anchor?.id ?? null),
         at: anchor?.at ?? Date.now(),
       });
+      if (epoch !== this.session.epoch) {
+        this.attachments.remove(summary.id);
+        throw new HttpError(409, 'A reunião mudou enquanto o anexo era processado.', 'session_changed');
+      }
       this.send('attachment:add', summary);
       this.sendStatus();
       return { attachment: summary };
     } catch (error) {
+      if (error instanceof HttpError) throw error;
       throw new HttpError(400, error?.message || 'Não consegui anexar este arquivo.');
     }
   }
@@ -782,7 +788,7 @@ class MeetingRuntime extends EventEmitter {
     // Falas que o Radar nao leu (ciclo cortado no Parar) entram mesmo com o Radar ja preenchido.
     const unread = this.insights.consumedCount(this.session.transcript) < this.session.transcript.length;
     if (!unread && !radarIsEmpty(this.insights)) return { extracted: false, reason: 'radar' };
-    if (!this.trustedLocal) return { extracted: false, reason: 'provider' };
+    if (!this.trustedLocal || this.engine.isRemoteActive()) return { extracted: false, reason: 'provider' };
     const result = await extractInsights(this.insights, this.session.transcript);
     return result.ok ? { extracted: true } : { extracted: false, reason: result.reason };
   }
@@ -927,17 +933,29 @@ class MeetingRuntime extends EventEmitter {
   }
 
   openSession({ backlog = [], chunkers = this.createChunkers(backlog), ended = false } = {}) {
+    const preconfigured = this.session.phase === 'idle' && !this.demoMode
+      ? {
+          mode: this.context.mode,
+          theme: this.context.theme,
+          goal: this.context.goal,
+          agenda: [...this.context.agenda],
+          focusTopic: this.context.focusTopic,
+          mutedClarifications: this.context.mutedClarifications,
+        }
+      : null;
     this.archiveCurrent();
     this.session.begin();
     this.demoMode = false;
     this.manualBrief = false;
     this.policy.reset();
     this.engine.resetSession();
+    this.copilot.reset?.();
     this.insights.reset();
     this.steering.reset();
     this.attachments.reset();
     this.visuals.reset();
     this.context.reset();
+    if (preconfigured) this.context.update(preconfigured);
     this.backlog = backlog;
     this.chunkers = chunkers;
     this.corrections = null; // a base pode ter mudado pelo sync desde a ultima reuniao
@@ -1102,6 +1120,8 @@ class MeetingRuntime extends EventEmitter {
     }
     if (discard) {
       this.demoMode = false;
+      this.engine.resetSession();
+      this.copilot.reset?.();
       this.insights.reset();
       this.steering.reset();
       this.attachments.reset();
@@ -1259,11 +1279,11 @@ class MeetingRuntime extends EventEmitter {
     const cfg = this.config.copilot;
     const classified = classifyUtterance(entry.text);
     const actionable = classified.kind !== 'none' || looksLikeQuestion(entry.text);
-    if (!this.features.autoAnswer || !actionable || Date.now() - this.session.lastAutoAnswerAt < cfg.autoAnswerCooldownMs) return;
+    if (!this.features.autoAnswer || this.session.currentAnswer || !actionable || Date.now() - this.session.lastAutoAnswerAt < cfg.autoAnswerCooldownMs) return;
     clearTimeout(this.session.pendingAuto);
     const epoch = this.session.epoch;
     this.session.pendingAuto = setTimeout(() => {
-      if (epoch === this.session.epoch && this.session.capturing) {
+      if (epoch === this.session.epoch && this.session.capturing && this.features.autoAnswer && !this.session.currentAnswer) {
         const action = classified.kind === 'objection' && this.engine.isRemoteActive() ? 'rebut' : 'answer';
         void this.runAnswer({ question: entry.text, trigger: 'auto', action, segmentId: entry.id, segmentAt: entry.at });
       }
@@ -1296,15 +1316,25 @@ class MeetingRuntime extends EventEmitter {
     return { accepted: true };
   }
 
+  /** Cancela a resposta do copiloto em streaming, mantendo a sessão e o histórico intactos. */
+  cancelAnswer() {
+    if (!this.session.currentAnswer || this.session.currentAnswer.signal.aborted) return { cancelled: false };
+    this.session.currentAnswer.abort();
+    return { cancelled: true };
+  }
+
   async runAnswer(input, legacyTrigger) {
     const req = typeof input === 'string' ? { question: input, trigger: legacyTrigger ?? 'manual', action: 'answer' } : input;
     const { question, trigger = 'manual', action = 'answer', selection = null, attachmentIds = [], engine, segmentId = null, segmentAt = null } = req;
+    clearTimeout(this.session.pendingAuto);
+    this.session.pendingAuto = null;
     this.session.currentAnswer?.abort();
     const controller = new AbortController();
     this.session.currentAnswer = controller;
     this.session.lastAutoAnswerAt = Date.now();
     const epoch = this.session.epoch;
     const id = randomUUID();
+    let started = false;
     // A pergunta automatica e a propria fala da reuniao; so texto do usuario precisa de conferencia.
     const restricted = engine !== 'local' && this.keepLocal({ typed: trigger === 'auto' ? '' : question, selection });
     const useRemote = engine !== 'local' && !restricted && this.engine.isRemoteActive();
@@ -1316,8 +1346,10 @@ class MeetingRuntime extends EventEmitter {
       const kb = useRemote ? this.publicKnowledge : this.knowledge;
       const query = selection?.text ? `${question} ${selection.text.slice(0, 400)}` : question;
       // Vault hibrido: embeda a pergunta (ate 250 ms, local) antes da busca; sem embedding segue BM25.
-      if (kb === this.knowledge) await kb.warmQuery?.(query, 250);
+      if (kb === this.knowledge && kb.warmQuery) await abortable(kb.warmQuery(query, 250), signal);
+      signal.throwIfAborted();
       const snippets = this.copilot.retrieve(query, kb);
+      started = true;
       this.send('answer:start', { id, question, trigger, action, sessionId: this.session.id, segmentId, segmentAt,
         selectionPreview: selection?.text?.slice(0, 180) ?? null, preview: previewSnippets(snippets) });
       const attachCtx = this.attachments.contextItems(attachmentIds.length ? attachmentIds : null, { remote: useRemote });
@@ -1343,7 +1375,7 @@ class MeetingRuntime extends EventEmitter {
         usage: result.usage, engine: resolvedEngine, ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}),
         ...(result.degraded ? { degraded: result.degraded } : {}) });
     } catch (error) {
-      if (epoch === this.session.epoch) this.send('answer:end', { id, aborted: true, reason: answerFailureReason(error, signal) });
+      if (started && epoch === this.session.epoch) this.send('answer:end', { id, aborted: true, reason: answerFailureReason(error, signal) });
     } finally {
       if (this.session.currentAnswer === controller) {
         this.session.currentAnswer = null;

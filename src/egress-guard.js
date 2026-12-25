@@ -103,15 +103,29 @@ export function redactTaxIds(line) {
   return { text: out, count };
 }
 
+const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const PEM_END = /-----END [A-Z0-9 ]*PRIVATE KEY-----/;
+
 /**
- * Redige credenciais, senhas faladas e documentos fiscais (CPF/CNPJ) linha a linha
+ * Redige credenciais, chaves PEM multi-linha, senhas faladas e documentos fiscais (CPF/CNPJ)
  * antes de qualquer envio remoto. Reaproveita containsSecret + spokenCredential.
  */
 export function redactForRemote(text) {
   const lines = String(text ?? '').split('\n');
   let redacted = 0;
   let suspectNext = false;
+  let inPemBlock = false;
   const kept = lines.map(line => {
+    if (PEM_BEGIN.test(line)) {
+      inPemBlock = !PEM_END.test(line);
+      redacted += 1;
+      return '[conteúdo sensível redigido]';
+    }
+    if (inPemBlock) {
+      if (PEM_END.test(line)) inPemBlock = false;
+      redacted += 1;
+      return '[conteúdo sensível redigido]';
+    }
     const { drop, expectValue } = spokenCredential(line);
     const shouldDrop = drop || suspectNext || containsSecret(line);
     suspectNext = expectValue;
@@ -126,9 +140,9 @@ export function redactForRemote(text) {
   return { text: kept.join('\n'), redacted };
 }
 
-/** Garante por construcao que nenhum trecho de `confidencial/` entra em chamada remota. */
+/** Garante por construcao que nenhum trecho de `confidencial/` ou do Vault inteiro entra em chamada remota. */
 export function hasConfidentialSource(snippets) {
-  return (snippets ?? []).some(snippet => isConfidential(String(snippet?.source ?? '')));
+  return (snippets ?? []).some(snippet => Boolean(snippet?.vault) || isConfidential(String(snippet?.source ?? '')));
 }
 
 /**
