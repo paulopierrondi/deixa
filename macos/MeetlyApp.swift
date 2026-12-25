@@ -54,8 +54,8 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
     /// Fundo da janela e da página: segue o tema do sistema (mesmos valores de fundo do DESIGN.md).
     private let themeBackground = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0x0e / 255, green: 0x11 / 255, blue: 0x16 / 255, alpha: 1)
-            : NSColor(srgbRed: 0xf4 / 255, green: 0xf6 / 255, blue: 0xf9 / 255, alpha: 1)
+            ? NSColor(srgbRed: 0x09 / 255, green: 0x0b / 255, blue: 0x10 / 255, alpha: 1)
+            : NSColor(srgbRed: 0xf4 / 255, green: 0xf5 / 255, blue: 0xf8 / 255, alpha: 1)
     }
 
     static func main() {
@@ -87,6 +87,7 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
         window.title = "Deixa"
+        window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 375, height: 480)
         window.contentView = webView
         window.backgroundColor = themeBackground
@@ -338,8 +339,8 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
         let html = """
         <!doctype html><html lang="\(langAttr)"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
-        :root { color-scheme: dark light; --bg: #0e1116; --text: #e6edf3; --muted: #8b97a8; --accent: #4c9aff; --on-accent: #07101f; }
-        @media (prefers-color-scheme: light) { :root { --bg: #f4f6f9; --text: #17202d; --muted: #435166; --accent: #0758b8; --on-accent: #ffffff; } }
+        :root { color-scheme: dark light; --bg: #090b10; --text: #edf1f7; --muted: #8e99ad; --accent: #5e8bff; --on-accent: #060913; }
+        @media (prefers-color-scheme: light) { :root { --bg: #f4f5f8; --text: #111622; --muted: #465166; --accent: #2454dc; --on-accent: #ffffff; } }
         body { margin: 0; min-height: 100vh; display: grid; place-content: center; text-align: center; gap: 8px; padding: 24px;
                background: var(--bg); color: var(--text); font: 14px/1.55 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
         h1 { margin: 0; font-size: 20px; line-height: 1.3; }
@@ -553,8 +554,8 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
         guard svg.utf8.count > 0, svg.utf8.count <= 2_000_000,
               svg.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<svg") else { return }
         let safeTitle = String(title.prefix(120)).replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-        let bg = theme == "light" ? "#f4f6f9" : "#0e1116"
-        let fg = theme == "light" ? "#17202d" : "#e6edf3"
+        let bg = theme == "light" ? "#f4f5f8" : "#090b10"
+        let fg = theme == "light" ? "#111622" : "#edf1f7"
         let html = """
         <!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
@@ -574,12 +575,19 @@ final class MeetlyApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDe
                                styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                backing: .buffered, defer: false)
             win.minSize = NSSize(width: 480, height: 320)
+            win.titlebarAppearsTransparent = true
+            win.backgroundColor = themeBackground
             win.contentView = view
             win.delegate = self
             win.center()
             visualWindow = win
             visualWebView = view
         }
+        let winBg = theme == "light"
+            ? NSColor(srgbRed: 0xf4 / 255, green: 0xf5 / 255, blue: 0xf8 / 255, alpha: 1)
+            : NSColor(srgbRed: 0x09 / 255, green: 0x0b / 255, blue: 0x10 / 255, alpha: 1)
+        visualWindow?.backgroundColor = winBg
+        visualWindow?.appearance = NSAppearance(named: theme == "light" ? .aqua : .darkAqua)
         visualWindow?.title = "Deixa — \(String(title.prefix(80)))"
         visualWebView?.loadHTMLString(html, baseURL: nil)
         visualWindow?.makeKeyAndOrderFront(nil)

@@ -252,7 +252,8 @@ test('B24: página local "Iniciando a Deixa…", fundo do tema e nova tentativa 
   assert.match(swift, /Tentar de novo/);
   assert.match(swift, /scheme == retryScheme/);
   // A tela de carga usa os tokens de fundo do DESIGN.md e não abre a ponte da página.
-  for (const valor of ['#0e1116', '#f4f6f9']) assert.ok(swift.includes(valor), valor);
+  for (const valor of ['#090b10', '#f4f5f8']) assert.ok(swift.includes(valor), valor);
+  assert.match(swift, /window\.titlebarAppearsTransparent = true/);
   assert.doesNotMatch(swift.slice(swift.indexOf('private func showStartupPage'), swift.indexOf('private func showError')), /deixa\.postMessage|webkit\.messageHandlers/);
 });
 
@@ -265,6 +266,19 @@ test('B30: ícone original gerado por script versionado, declarado no Info.plist
   assert.match(ler('scripts/build-macos.py'), /macos\/AppIcon\.icns.*Resources\/AppIcon\.icns/);
   const gerador = ler('macos/make-icon.swift');
   assert.match(gerador, /import AppKit/);
-  for (const token of ['0x0e1116', '0x4c9aff']) assert.ok(gerador.includes(token), `gerador usa o token ${token}`);
+  for (const token of ['0x090b10', '0x5e8bff']) assert.ok(gerador.includes(token), `gerador usa o token ${token}`);
   assert.match(ler('macos/make-icon.sh'), /iconutil -c icns/);
+});
+
+test('v0.9.0 Linear craft: botões maquinados, trilhos segmentados, selects customizados, ícones mask e barra flutuante no hover', () => {
+  assert.match(css, /--btn-primary-shadow:/);
+  assert.match(css, /--seg-shadow:/);
+  assert.match(css, /--select-chevron:/);
+  assert.match(css, /\.mode-select \{[^}]*appearance: none/);
+  assert.match(css, /\.filter-pills \{[^}]*background: var\(--bg\)/);
+  assert.match(css, /\.filter-pills button\.ghost\[aria-pressed="true"\],[\s\S]*box-shadow: var\(--seg-shadow\)/);
+  assert.match(css, /\.line:hover:not\(\.selected\) \.line-tools \{[^}]*position: absolute;/);
+  assert.match(css, /\.presets button\.ghost\.preset-client/);
+  assert.match(css, /button\.ghost\.stop-btn/);
+  assert.match(css, /#toggle:not\(\.active\)::before \{[^}]*mask-image: var\(--icon-record\)/);
 });

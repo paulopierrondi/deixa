@@ -14,29 +14,32 @@ Todo valor de cor, tamanho e movimento no CSS vem desta tabela (`:root` em `web/
 
 | Papel | Token CSS | Escuro | Claro |
 | --- | --- | --- | --- |
-| Fundo | `--bg` | `#0e1116` | `#f4f6f9` |
-| Painel | `--panel` | `#161b22` | `#ffffff` |
-| Painel suave | `--panel-soft` | `#1c2230` | `#edf1f7` |
-| Borda (divisores de painel e cartão) | `--border` | `#262d3a` | `#c6cfdb` |
-| Borda de controle (só campos, botões e chips; contraste de 3:1 ou mais com o painel e com o fundo) | `--border-strong` | `#6b7788` | `#738196` |
-| Texto | `--text` | `#e6edf3` | `#17202d` |
-| Secundário | `--muted` | `#8b97a8` | `#435166` |
-| Ação/foco | `--accent` | `#4c9aff` | `#0758b8` |
-| Texto sobre ação | `--on-accent` | `#07101f` | `#ffffff` |
-| Participante | `--remote` | `#ffb454` | `#8b4200` |
-| Minha voz/sucesso | `--me` | `#5ad1a5` | `#006b50` |
-| Erro/captura | `--danger` | `#ff6b6b` | `#b3232f` |
-| Texto sobre erro | `--on-danger` | `#1a0505` | `#ffffff` |
-| Aviso (degradado, sem fonte; não é erro) | `--warning` | `#ffb454` | `#8b4200` |
+| Fundo | `--bg` | `#090b10` | `#f4f5f8` |
+| Painel | `--panel` | `#10131a` | `#ffffff` |
+| Painel suave | `--panel-soft` | `#171b24` | `#eef0f5` |
+| Superfície elevada (botões maquinados e pílula ativa de trilho segmentado) | `--surface-raised` | `#1f2532` | `#ffffff` |
+| Borda (divisores estruturais hairline de painel e cartão) | `--border` | `#202634` | `#dfe3ec` |
+| Borda de controle (campos, botões e chips; contraste de 3:1 ou mais com o painel e com o fundo) | `--border-strong` | `#5b667b` | `#7e889c` |
+| Texto | `--text` | `#edf1f7` | `#111622` |
+| Secundário | `--muted` | `#8e99ad` | `#465166` |
+| Ação/foco | `--accent` | `#5e8bff` | `#2454dc` |
+| Texto sobre ação | `--on-accent` | `#060913` | `#ffffff` |
+| Participante | `--remote` | `#f7b24d` | `#8a4300` |
+| Minha voz/sucesso | `--me` | `#4fd6a8` | `#00694e` |
+| Erro/captura | `--danger` | `#ff6b72` | `#ba212e` |
+| Texto sobre erro | `--on-danger` | `#190507` | `#ffffff` |
+| Aviso (degradado, sem fonte; não é erro) | `--warning` | `#f7b24d` | `#8a4300` |
 
-Tipografia: fonte do sistema; escala 12, 14, 16, 20, 24 px, com piso de 12 px (nada menor, nem rótulo em caixa alta). Corpo 14 px; transcrição e resposta 16 px; título da página (h1) 20 px; primeira linha da resposta 20 px/600; título de cartão 14 px/600; rótulos, metadados e controles pequenos 12 px. Espaçamento: 4, 8, 12, 16, 24, 32 px. Raios: 4, 8, 10, 999 px. Elevação: superfície sem sombra; janela conforme macOS.
+Tipografia: fonte do sistema com suavização óptica (`-webkit-font-smoothing: antialiased`) e `tabular-nums` em relógios/contadores; escala 12, 14, 16, 20, 24 px, com piso de 12 px (nada menor, nem rótulo em caixa alta). Corpo 14 px; transcrição e resposta 16 px; título da página (h1) 20 px; primeira linha da resposta 20 px/600; título de cartão 14 px/600; rótulos, metadados e controles pequenos 12 px. Espaçamento: 4, 8, 12, 16, 24, 32 px. Raios: 4, 6, 8, 10, 999 px. Elevação, biséis & ícones: tokens de luz interna, sombra ambiente e micro-ícones SVG mask (`--panel-shadow`, `--btn-bg`, `--btn-shadow`, `--btn-shadow-hover`, `--btn-primary-bg`, `--btn-primary-shadow`, `--btn-danger-bg`, `--btn-danger-shadow`, `--seg-shadow`, `--input-shadow`, `--dialog-shadow`, `--kbd-shadow`, `--select-chevron`, `--icon-record`, `--icon-stop`, `--icon-bolt`, `--icon-cpu`, `--icon-ram`, `--icon-send`, `--icon-download`, `--icon-attach`, `--icon-review`) declarados exclusivamente em `:root` e no bloco claro; janela macOS nativa com barra de título transparente unificada (`titlebarAppearsTransparent`).
 
-Movimento: `--motion-fast` 150 ms para qualquer fade ou transição (nada acima disso). Com redução de movimento ligada não há animação nenhuma (`animation: none`), nem o pulso da captura: o estado vira cor e texto. Alvo mínimo dos controles pequenos: `--target-sm` 32 px no desktop e 44 px até 900 px.
+Movimento: `--motion-fast` 150 ms com curva `--ease-out` (`cubic-bezier(0.22, 1, 0.36, 1)`) para qualquer fade, foco ou resposta tátil de clique (nada acima de 150 ms). Com redução de movimento ligada não há animação nenhuma (`animation: none`), nem o pulso da captura: o estado vira cor e texto. Alvo mínimo dos controles pequenos: `--target-sm` 32 px no desktop e 44 px até 900 px.
 
-Componentes: controles e painéis em `web/index.html` e `web/styles.css`; sem novo framework. Variantes:
+Componentes: controles e painéis em `web/index.html` e `web/styles.css`; sem novo framework. Hierarquia tátil em 4 níveis (inspiração Linear):
 
-- Botão: borda `--border-strong`, fundo `--panel-soft`, 14 px; primário em `--accent` com `--on-accent` (vira `--danger` com `--on-danger` enquanto captura); desabilitado com opacidade e cursor de bloqueio; hover só muda a borda, pressionado escurece o fundo.
-- Controle pequeno (uma única variante para `a.ghost`, `button.ghost`, copiar do cartão, chip, botões dos cabeçalhos de painel, faixas e avisos): 12 px, altura mínima `--target-sm`, mesmo hover e foco. Marcações opcionais usam `aria-disabled` com a razão em `title`.
+- **Nível 1 — CTA primário maquinado** (`button.primary`, `#toggle`, `#ask-submit`): gradiente iluminado no topo (`--btn-primary-bg` / `--btn-danger-bg` enquanto captura), bisel especular (`--btn-primary-shadow` / `--btn-danger-shadow`), retorno físico no clique (`scale(0.985)`) e ícone vetorial `1,5 px` via CSS `mask-image` em `::before` (`currentColor`, sem alterar `textContent`).
+- **Nível 2 — Controles secundários e selects maquinados** (`#autopilot`, `#agent-open`, `#engine-toggle`, `#brief-submit`, `.mode-select` com `appearance: none` e `--select-chevron`, ações de revisão): superfície `--btn-bg`, bisel `--btn-shadow`, iluminação no hover (`--btn-shadow-hover`) e borda `--border-strong` (`>= 3:1`).
+- **Nível 3 — Trilhos segmentados recuados** (`.filter-pills`: `#transcript-filter`, `#radar-tabs`, `.review-followup-langs`): trilho `--bg` com `padding: 2px` e `--input-shadow`; abas inativas sem borda (`transparent`) e aba ativa (`aria-pressed="true"`) elevada em `--surface-raised` com `--seg-shadow`.
+- **Nível 4 — Ações silenciosas & barra inline de fala** (`a.ghost`, `button.ghost`, `.card .copy`, `.chip`, `.line-tools`, `.selection-popover`): variante única de controle pequeno (`12 px`, altura mínima `--target-sm`); `.line-tools` flutua no topo direito ao passar o mouse sem deslocar o texto (`0 px` layout shift) e fixa-se em fluxo ao clicar/selecionar a fala; `<kbd>` com relevo físico `--kbd-shadow`.
 - Foco: anel de 3 px em `--accent` com 2 px de respiro, em todo controle e em toda área rolável (`tabindex=0`, com `aria-label`).
 - Rascunho de fala (`.line.draft`): texto `--muted` em itálico, rótulo na cor cheia do falante; nunca opacidade.
 - Selo "sem fonte na sua base": `--warning`, não `--danger`.
@@ -93,3 +96,4 @@ Reunião encerrada: ao parar, a transcrição fica só na janela e um aviso no p
 - Evolução 0.6.0 (cockpit em duas faixas, cronômetro tabular de captura, interruptores pill táteis, abas de painel `#panel-tabs` até 900 px com atalhos `⌘1–4`, botão **Parar** durante streaming de resposta, guia `?`, foco rápido `/` no campo de pergunta, `Tema e foco` recolhível, abas `#radar-tabs`, anotação manual `#insight-add-form`, re-localização dinâmica `PT ↔ EN` sem recarga e poda O(1) de 2.000 falas) mantém integralmente os tokens acima, zero cor fixa fora de `:root`/claro, contraste WCAG AA/AAA, `outline: 3px solid var(--accent)` e todas as regras responsivas consolidadas na ordem `1200 px → 900 px → 600 px → prefers-reduced-motion`.
 - Evolução 0.7.0 (tela **Revisão** em `<dialog id="review-dialog">` via `#review-open` / `⌘⇧R` / `#review-banner-open` / `#archive-list`, com lista de reuniões da abertura à esquerda, resumo citado à direita, painel lateral de transcrição citado ao clicar em `+mm:ss`, edição inline, marcar errado, apagar/restaurar, conferência rápida e abas móveis em `≤ 900 px`, além de notificação discreta `UNUserNotificationCenter` sem roubar foco contendo apenas contagens) reutiliza estritamente os mesmos tokens de cor, escala tipográfica (`12, 14, 16, 20, 24 px`), alvos `--target-sm` e contraste AA/AAA nos temas claro e escuro em `PT-BR` e `EN`.
 - Evolução 0.8.0 (Eco Resource Governor `#governor-profile` + `#lane-unload` no cabeçalho de sessão, preset prioritário **Resposta cliente** `⌘⇧C`, botão **p/ cliente** `#copy-client-answer`, destaques ao vivo `★` `⌘⇧M` com pílula `★ Destacadas` e borda `--warning`, tradução inline `.line-translation` / `.answer-translation` com barra `→ PT / EN / ES` e legenda bilíngue opt-in `#toggle-live-translate`, além do cartão **Follow-up para o cliente** em `#review-dialog`) mantém 100% dos tokens de cor acima, escala `{12, 14, 16, 20, 24} px`, alvos `--target-sm` e contraste AA/AAA sem adicionar cor fixa fora de `:root`.
+- Evolução 0.9.0 (acabamento visual nível Linear em Obsidian Dark `#090b10` / `#10131a` / `#5e8bff` e Porcelain Light `#f4f5f8` / `#ffffff` / `#2454dc`, hierarquia tátil de botões em 4 níveis com bisel especular, trilhos segmentados recuados `.filter-pills`, selects customizados `--select-chevron`, micro-ícones vetoriais `1,5 px` via CSS `mask-image` em `::before`, barra `.line-tools` flutuante sem layout shift no hover e em fluxo na seleção, `<kbd>` físico, janela macOS unificada `titlebarAppearsTransparent`, ícone e SVGs sincronizados) mantém 100% dos tokens em `:root` / bloco claro, escala `{12, 14, 16, 20, 24} px`, `--motion-fast: 150ms`, `--target-sm` e contraste AA/AAA verificado (`5,34:1`–`18,08:1` em texto/acentos, `>= 3,21:1` em bordas de controle).

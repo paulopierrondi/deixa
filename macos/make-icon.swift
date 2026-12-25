@@ -4,7 +4,7 @@
 // Uso (a partir da raiz do repositório):
 //   bash macos/make-icon.sh        # gera macos/AppIcon.icns
 //
-// Cores = tokens de DESIGN.md (fundo #0e1116 / #161b22, ação #4c9aff, texto #e6edf3).
+// Cores = tokens de DESIGN.md (fundo #090b10 / #171b24, ação #5e8bff, texto #edf1f7).
 import AppKit
 
 func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
@@ -34,8 +34,8 @@ func render(size: Int) -> NSBitmapImageRep {
     // Margem de 100/1024 como nos ícones do macOS; raio ~22%.
     let body = NSRect(x: s * 0.0977, y: s * 0.0977, width: s * 0.8046, height: s * 0.8046)
     let shape = NSBezierPath(roundedRect: body, xRadius: body.width * 0.2237, yRadius: body.width * 0.2237)
-    NSGradient(colors: [color(0x161b22), color(0x0e1116)])!.draw(in: shape, angle: -90)
-    color(0x6b7788, 0.55).setStroke()
+    NSGradient(colors: [color(0x171b24), color(0x090b10)])!.draw(in: shape, angle: -90)
+    color(0x5b667b, 0.55).setStroke()
     shape.lineWidth = max(1, s * 0.004)
     shape.stroke()
 
@@ -47,12 +47,12 @@ func render(size: Int) -> NSBitmapImageRep {
     let total = mark * 2 + pairGap + caretGap + caretWidth
     let startX = body.midX - total / 2
     let baseY = body.midY - mark / 2
-    color(0x4c9aff).setFill()
+    color(0x5e8bff).setFill()
     for index in 0..<2 {
         for part in quoteMark(in: NSRect(x: startX + CGFloat(index) * (mark + pairGap), y: baseY, width: mark, height: mark)) { part.fill() }
     }
     let caret = NSRect(x: startX + mark * 2 + pairGap + caretGap, y: baseY - mark * 0.16, width: caretWidth, height: mark * 1.32)
-    color(0xe6edf3).setFill()
+    color(0xedf1f7).setFill()
     NSBezierPath(roundedRect: caret, xRadius: caretWidth / 2, yRadius: caretWidth / 2).fill()
     NSGraphicsContext.restoreGraphicsState()
     return rep

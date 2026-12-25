@@ -10,9 +10,9 @@
 > *Português:* A **Deixa** transcreve sua call localmente (Whisper Large v3 Turbo), consulta suas notas/Obsidian sem mandar dados privados para a nuvem, lê prints por OCR offline e gera insights, perguntas táticas e diagramas SVG limpos para mostrar durante a reunião.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/media/deixa-040-en-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/media/deixa-040-en-light.png">
-  <img alt="Deixa v0.4.0 — English UI with 1-click offline sample call in RAM, cited local answers, calibrated Radar, and pure-SVG pipeline diagram" src="docs/media/deixa-040-en-dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/deixa-090-en-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/media/deixa-090-en-light.png">
+  <img alt="Deixa v0.9.0 — Linear-grade Obsidian/Porcelain cockpit with tactile machined buttons, recessed segmented controls, 1-click offline sample call, cited local answers, calibrated Radar, and pure-SVG pipeline diagram" src="docs/media/deixa-090-en-dark.png">
 </picture>
 
 <details>
@@ -30,7 +30,7 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 **Deixa flips the model (2025–2026 competitive benchmark):**
 
-| Capability | Notion AI Meeting Notes | Crono | Plaud Desktop / Note | Granola / Hyprnote / Meetily | **Deixa v0.8.1 (MIT OSS)** |
+| Capability | Notion AI Meeting Notes | Crono | Plaud Desktop / Note | Granola / Hyprnote / Meetily | **Deixa v0.9.0 (MIT OSS)** |
 | --- | --- | --- | --- | --- | --- |
 | Bot-free native audio capture | Yes (system + mic) | Cloud integrations | Yes (desktop / hardware) | Yes (macOS) | **Yes (macOS ScreenCaptureKit + mic, zero bot)** |
 | Audio & transcript storage | Vendor cloud | Vendor cloud | Cloud / credit-gated | Local or cloud | **RAM-only & ephemeral (zero disk by default)** |
@@ -42,6 +42,14 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 | License & pricing | Paid Business/Enterprise | Paid B2B SaaS | Hardware + paid credits | Closed / MIT | **100% Free & MIT open source** |
 
 ---
+
+## What's New in v0.9.0 — Linear-Grade Native Craft & Tactile Cockpit
+
+Rebuilt the visual language across dark (**Obsidian Carbon**) and light (**Porcelain Aluminum**) themes to feel like a precision native macOS instrument — sharper, calmer, and easier to scan mid-call (`823+` tests passing on Node 22 LTS & 26, WCAG AA/AAA `5.34:1`–`18.08:1` text & `≥ 3.21:1` control borders, zero horizontal overflow from `375 px` to `150%` zoom):
+
+- **4-Tier Tactile Machined Button System:** replaces repetitive flat wireframe boxes with top-lit primary CTAs (`Start capture`, `Answer`), sculpted secondary controls & custom-chevron `<select>` dropdowns, **recessed Linear segmented pill tracks** (`.filter-pills` across Transcript filters, Radar tabs, and Review follow-up languages), and quiet ghost actions.
+- **Monochromatic Vector Micro-Icons & Zero-Shift Inline Command Bar:** `1.5 px`-stroke vector glyphs rendered via CSS `mask-image` in `currentColor` (zero DOM injection, 100% lossless `PT-BR ↔ EN`), physical 3D `<kbd>` keycaps, frosted-glass selection popover, and a compact `.line-tools` quick pill (`★`, `Copy`, `Client reply`) floating on hover with zero layout shift while opening all 8 actions stably in-flow on selection.
+- **Unified Native macOS Chrome & Synchronized Assets:** transparent native titlebar (`titlebarAppearsTransparent = true`) on both the main cockpit and Clean SVG Window (dynamically matching theme & appearance), refreshed `AppIcon.icns`, and pure-SVG diagram themes matched to the Obsidian/Porcelain palette.
 
 ## What's New in v0.8.1 — Fast Assertive Client Replies, Local Translations & Eco Resource Governor
 
@@ -244,7 +252,7 @@ DEEPSEEK_API_KEY="your-key" ./scripts/set-keychain-deepseek.sh
 ## Verification & Development
 
 ```bash
-npm test              # 687 unit & integration tests (node:test, Node 22 LTS & 26+)
+npm test              # 823+ unit & integration tests (node:test, Node 22 LTS & 26+)
 npm run release:check # Validates manifest alignment and public-content rules
 ```
 

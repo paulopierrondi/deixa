@@ -6,12 +6,12 @@ import { isEnglish, msg } from './i18n.js';
 
 const THEMES = {
   dark: {
-    bg: '#0e1116', panel: '#161b22', soft: '#1c2230', border: '#344054',
-    text: '#e6edf3', muted: '#8b97a8', accent: '#4c9aff', me: '#5ad1a5', remote: '#ffb454', danger: '#ff6b6b',
+    bg: '#090b10', panel: '#10131a', soft: '#171b24', border: '#2c3548',
+    text: '#edf1f7', muted: '#8e99ad', accent: '#5e8bff', me: '#4fd6a8', remote: '#f7b24d', danger: '#ff6b72',
   },
   light: {
-    bg: '#f4f6f9', panel: '#ffffff', soft: '#edf1f7', border: '#9fb0c7',
-    text: '#17202d', muted: '#435166', accent: '#0758b8', me: '#006b50', remote: '#8b4200', danger: '#b3232f',
+    bg: '#f4f5f8', panel: '#ffffff', soft: '#eef0f5', border: '#aeb8cc',
+    text: '#111622', muted: '#465166', accent: '#2454dc', me: '#00694e', remote: '#8a4300', danger: '#ba212e',
   },
 };
 

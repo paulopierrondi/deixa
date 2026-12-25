@@ -40,7 +40,7 @@ test('SVG usa <marker id> único por render (evita colisão dark/light e display
     actors: ['A', 'B'],
     steps: [{ from: 'A', to: 'B', label: 'Busca BM25 + embeddings', dashed: false }],
   }, { theme: 'light' });
-  assert.match(seqSvg, /<rect[^>]*height="17" rx="4" fill="#f4f6f9"\/>/, 'rótulos de sequência têm fundo opaco mascarando linhas de vida');
+  assert.match(seqSvg, /<rect[^>]*height="17" rx="4" fill="#f4f5f8"\/>/, 'rótulos de sequência têm fundo opaco mascarando linhas de vida');
 });
 
 test('applyDomLocale remove atributos adicionados em EN ao voltar para PT-BR (zero leak em ptSnapshot)', () => {
