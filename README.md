@@ -30,7 +30,7 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 **Deixa flips the model (2025–2026 competitive benchmark):**
 
-| Capability | Notion AI Meeting Notes | Crono | Plaud Desktop / Note | Granola / Hyprnote / Meetily | **Deixa v0.9.0 (MIT OSS)** |
+| Capability | Notion AI Meeting Notes | Crono | Plaud Desktop / Note | Granola / Hyprnote / Meetily | **Deixa v0.9.1 (MIT OSS)** |
 | --- | --- | --- | --- | --- | --- |
 | Bot-free native audio capture | Yes (system + mic) | Cloud integrations | Yes (desktop / hardware) | Yes (macOS) | **Yes (macOS ScreenCaptureKit + mic, zero bot)** |
 | Audio & transcript storage | Vendor cloud | Vendor cloud | Cloud / credit-gated | Local or cloud | **RAM-only & ephemeral (zero disk by default)** |
@@ -43,41 +43,47 @@ Most AI meeting tools send an awkward bot into your Zoom/Meet/Teams call, upload
 
 ---
 
+## What's New in v0.9.1 — Actionable Local Ollama Guidance (`PT-BR` & `EN`)
+
+When a user launches Deixa before starting Ollama or pulling the local LLM, every interactive AI action (**Answer**, **Quick actions**, **Radar**, **Topic cards**, **SVG diagrams**, **Steer**, and **Local translation**) now gives a direct one-line recovery hint (`826` OSS tests green on Node 22 LTS & Node 26, zero stack traces, loopback-only `EgressPolicy` unchanged):
+
+- **Clear `ECONNREFUSED` vs. `404` Model Diagnosis:** distinguishes local Ollama unreachable (*open Ollama or run `ollama serve` in Terminal*) from a missing model (*`ollama pull <model>`* with sanitized model tag, isolated from generic route `404`s and remote providers).
+- **Zero-Panic Local Continuity (`PT-BR ↔ EN`):** explicitly reassures users that offline **Whisper transcription** and **Apple Vision OCR** keep running even while Ollama is offline, and preserves literal knowledge-base excerpts in degraded `--warning` mode with lossless live `PT-BR ↔ EN` switching.
+
 ## What's New in v0.9.0 — Linear-Grade Native Craft & Tactile Cockpit
 
 Rebuilt the visual language across dark (**Obsidian Carbon**) and light (**Porcelain Aluminum**) themes to feel like a precision native macOS instrument — sharper, calmer, and easier to scan mid-call (`823+` tests passing on Node 22 LTS & 26, WCAG AA/AAA `5.34:1`–`18.08:1` text & `≥ 3.21:1` control borders, zero horizontal overflow from `375 px` to `150%` zoom):
 
 - **4-Tier Tactile Machined Button System:** replaces repetitive flat wireframe boxes with top-lit primary CTAs (`Start capture`, `Answer`), sculpted secondary controls & custom-chevron `<select>` dropdowns, **recessed Linear segmented pill tracks** (`.filter-pills` across Transcript filters, Radar tabs, and Review follow-up languages), and quiet ghost actions.
-- **Monochromatic Vector Micro-Icons & Zero-Shift Inline Command Bar:** `1.5 px`-stroke vector glyphs rendered via CSS `mask-image` in `currentColor` (zero DOM injection, 100% lossless `PT-BR ↔ EN`), physical 3D `<kbd>` keycaps, frosted-glass selection popover, and a compact `.line-tools` quick pill (`★`, `Copy`, `Client reply`) floating on hover with zero layout shift while opening all 8 actions stably in-flow on selection.
-- **Unified Native macOS Chrome & Synchronized Assets:** transparent native titlebar (`titlebarAppearsTransparent = true`) on both the main cockpit and Clean SVG Window (dynamically matching theme & appearance), refreshed `AppIcon.icns`, and pure-SVG diagram themes matched to the Obsidian/Porcelain palette.
+- **Monochromatic Vector Micro-Icons & Zero-Shift Inline Command Bar:** `1.5 px`-stroke vector glyphs rendered via CSS `mask-image` in `currentColor` (zero DOM injection, 100% lossless `PT-BR ↔ EN`), physical 3D `<kbd>` keycaps, frosted-glass selection popover, and a `.line-tools` command strip that floats on hover with zero layout shift and docks stably in-flow on selection.
+- **Unified Native macOS Chrome & Synchronized Assets:** transparent native titlebar (`titlebarAppearsTransparent = true`) on both the main cockpit and Clean SVG Window, refreshed `AppIcon.icns`, and pure-SVG diagram themes matched to the Obsidian/Porcelain palette.
 
 ## What's New in v0.8.1 — Fast Assertive Client Replies, Local Translations & Eco Resource Governor
 
-Designed to combine the strongest workflow ideas from **Notion** (bot-free hybrid context), **Crono** (instant client intent & assertive sales replies), and **Plaud** (real-time `★` moment highlights & multilingual translation) — rebuilt **100% open source, RAM-only, and engineered not to crush your Mac**:
+Designed to combine the best workflow ideas from **Notion** (bot-free hybrid context), **Crono** (instant client intent & assertive sales replies), and **Plaud** (real-time `★` moment highlights & multilingual translation) — rebuilt **100% open source, RAM-only, and engineered not to crush your Mac**:
 
 - **Eco Resource Governor (`Auto / Eco / Turbo` + 1-Click `Free RAM`):** per-task Ollama sizing (`options: { num_ctx, num_thread }` sent strictly to local Ollama, never to remote providers), aggressive idle unload (`90s` Eco / `3m` Auto / `10m` Turbo), automatic `llama3.1:8b` downgrade and Radar throttling under macOS memory pressure, **`0 ms` zero-LLM extractive fast-path** for high-confidence factual notes, and a 1-click **`Free RAM` (`Liberar RAM`)** button (`POST /api/model/unload`).
 - **Fast Assertive Client Replies (`⌘⇧C`), `★` Live Highlights (`⌘⇧M`) & `0 ms` Follow-Up Playbooks:** `0 ms` 6-intent classifier (`pricing`, `timeline`, `security`, `scope`, `objection`, `question`/`claim` across PT-BR/EN/ES), grounded **`Client reply`** preset with an explicit `⚠️ Verify before promising:` guardrail whenever a figure is missing from your notes, **`for client` (`p/ cliente`)** copy stripping internal `[note.md]` citations and alerts, live `★` turn highlighting with `★ Starred` filter pill, and `0 ms` post-call **WhatsApp/Slack & Executive E-mail** templates (`PT-BR / EN / ES`) inside **Revisão**.
-- **Hybrid Local-First Translations (`PT-BR ↔ EN ↔ ES`):** Tier 1 uses Apple's on-device **Neural Engine** (`TranslationSession` in `meetly-extract translate`, macOS 26+, `0 MB` LLM RAM when language packs are downloaded) and falls back seamlessly to a lightweight local Ollama path (`num_ctx: 2048`, `temperature: 0`, prompt-injection hardened, 200-entry RAM LRU cache cleared on discard/close, strictly local-only). Includes inline per-turn/selection translation, opt-in **Live Bilingual Subtitles** (`Translate turns`, off by default, bounded queue yielding to live questions), and 1-click answer/follow-up translation (`→ PT / EN / ES`).
+- **Hybrid Local-First Translations (`PT-BR ↔ EN ↔ ES`):** Tier 1 uses Apple's on-device **Neural Engine** (`TranslationSession` in `meetly-extract translate`, macOS 26+, `0 MB` LLM RAM when language packs are downloaded) and falls back seamlessly to a lightweight local Ollama path (`num_ctx: 2048`, `temperature: 0`, prompt-injection hardened, 200-entry RAM LRU cache cleared on discard/close). Includes inline per-turn/selection translation, opt-in **Live Bilingual Subtitles** (`Translate turns`, off by default, bounded queue yielding to live questions), and 1-click answer/follow-up translation (`→ PT / EN / ES`).
 
-## What's New in v0.7.0 — Post-Call Cited Summary, Review Screen & Non-Intrusive Notification
+## What's New in v0.7.0 — Post-Call Cited Summary, Revisão Screen & Non-Intrusive Notifications
 
-Built for reliable post-call follow-through without sending a single word to the cloud (`835+` tests passing on Node 22 LTS & 26, zero `innerHTML`, zero horizontal overflow from `375 px` to `1440 px`):
+Works **even with Radar turned off** and runs strictly on the local Ollama lane (`OLLAMA_NO_CLOUD=1`, zero disk writes, yields immediately to any new call or interactive question):
 
-- **100% Local Map-Reduce Summary (`laneOnly`, `OLLAMA_NO_CLOUD=1`):** summarizes the full meeting transcript strictly on the dedicated local Ollama lane (even when live Radar was turned off), automatically yielding the GPU to new live calls or interactive questions (`summary.hold()`) and resuming cleanly afterward. Never writes audio or transcript to disk.
-- **Cited Decisions, Commitments & Open Questions:** every extracted item cites its exact `+mm:ss` timestamp and source turn (`92.4%` precision, `0` ungrounded items, `0` false positives across `120` neutral turns). Never invents an owner when no person was named.
-- **Dedicated Review Screen (`⌘⇧R` / `#review-dialog`):** browse all meetings from the current session on the left, review the cited summary on the right, click any `+mm:ss` timestamp to open the transcript side-by-side scrolled directly to the source turn (marking unread turns clearly), edit text/owner/due inline, flag `Wrong`/`Undo`, `Delete`/`Restore`, complete a quick zero-PII `Missed items (0 / 1 / 2+)` check, and export corrected Markdown minutes.
-- **Opt-In Auto-Summarize & Non-Intrusive macOS Notification:** `Auto-summarize` starts **OFF** by default (persisted as a boolean only in `preferences.json`). When a summary finishes while Deixa is in the background, a quiet macOS notification displays counts only (never raw speech or names) without stealing focus (`NSApp.activate` is never called on delivery); clicking it brings Deixa forward directly on that meeting's Review view.
+- **Full-Transcript Cited Summary (`92.4%` precision, `0` ungrounded items):** deterministic map-reduce over the whole meeting extracts **Overview**, **Decisions**, **Commitments** (literal owner/deadline only when spoken), and **Open questions**. Every item links directly to its exact source turn (`+mm:ss`), and coverage explicitly reports how many turns were read (`Read X of Y turns`).
+- **Meeting Review Screen (`Revisão` · `⌘⇧R`):** lists every finished meeting from the current session on the left, its summary on the right, and opens the cited transcript side-by-side when clicking any timestamp (`+mm:ss`) with unread turns clearly marked. Supports inline **Edit**, **Wrong / Undo**, **Delete / Restore**, **Quick check** (`0 / 1 / 2+` missed + zero-PII score copy), **Auto-summarize** switch (off by default), and on-demand Markdown minutes export including your edits.
+- **Non-Intrusive Notifications:** when a summary finishes in the background, Deixa posts an in-app toast with **Open review** and a macOS banner (`UNUserNotificationCenter`) containing counts only (zero raw speech) **without stealing window focus** — clicking the notification opens Revisão directly on that meeting.
 
 ## What's New in v0.6.0 — Complete Cockpit UX Redesign, Instant Bilingual UI & SVG Stage
 
-Redesigned across 33 virtual & live-audio meeting simulation cycles and hardened by a full security, accessibility, SVG, and responsive QA audit (`687` tests passing on Node 22 LTS & 26, zero WCAG contrast failures, zero horizontal overflow from `375 px` to `1440 px`):
+Redesigned across 33 virtual & real-audio meeting simulation cycles and hardened by a 10-agent security, accessibility, SVG, and Playwright audit (`687` tests passing on Node 22 LTS & 26, zero WCAG contrast failures, zero horizontal overflow from `375 px` to `1440 px`):
 
 - **2-Tier Command Header & Live Call Timer:** primary call controls (`Automatic`, `Start/Stop capture`, `⌘K`, `?`, `Agent`, `Options`) stay cleanly separated from session modes, engine toggle, and tactile pill switches (`Auto-answer`, `Radar`, `Context`, `Steer`, `Light mode`), with a tabular `mm:ss` live capture timer.
-- **Stop Mid-Stream & Keyboard-First Speed:** cancel any slow or off-topic answer in flight (`POST /api/ask/cancel`, **Stop** button), jump straight to the Ask box with `/`, open the interactive keyboard cheat-sheet with `?`, and switch narrow-window panels with `⌘1–⌘4` (with live turn counts and unread answer indicator).
-- **2-Tier Transcript + Floating Follow Pill + O(1) 2,000-Turn Scaling:** live counts on speaker/attachment filter pills, per-turn quick tools (`Copy`, `Insight`, `Answer`, `Rebut`, `Diagram`), `Shift+Click` range selection, floating **Jump to latest (N)** pill, and `requestAnimationFrame`-coalesced O(1) pruning that handles 2,150+ turns smoothly in `< 1 s` with `~7 ms` `⌘K` search.
-- **Collapsible Radar, Section Tabs & Manual Notes:** **Topic & focus** collapses into a 1-line summary once saved (and survives pre-call `idle → start`), `#radar-tabs` filters **All / Context / Steer / Cards / Notes** with live counts, and **Add note** records decisions, commitments, open questions (with `✓` resolve preserved across Auto-Radar updates), and risks mid-call.
-- **Instant Lossless PT-BR ↔ EN Switching:** toggling `EN / PT` re-localizes static chrome and already-rendered answers, provenance badges, consulted notes, topic cards, and Radar items live with zero reload.
-- **Pure-SVG Stage & Privacy Hardening:** choose diagram format (`Auto`, `Flow`, `Sequence`, `Table`, `Matrix`, `Phases`), expand/collapse multi-diagram rail cleanly, copy 2× PNG via CSP-safe `data:` URI + `canvas.toBlob`, keep whole-Vault snippets strictly local, and redact multi-line PEM private keys automatically before any remote call or agent handoff.
+- **Stop Mid-Stream & Keyboard-First Speed:** cancel any slow or off-topic answer in flight (`POST /api/ask/cancel`, **Stop** button), jump straight to the Ask box with `/`, open the interactive keyboard cheat-sheet with `?`, and switch narrow-window panels with `⌘1–⌘4` (with live turn counts and unread answer dots).
+- **2-Tier Transcript + Floating Follow Pill + O(1) 2,000-Turn Scaling:** live counts on speaker/attachment filter pills, hover/selected per-turn `.line-tools` (`Copy`, `Insight`, `Answer`, `Rebut`, `Diagram`), `Shift+Click` range selection, floating **Jump to latest (N)** pill, and `requestAnimationFrame`-coalesced O(1) pruning that renders 2,150 turns in `< 1 s` with `7 ms` `⌘K` search.
+- **Collapsible Radar, Section Tabs & Manual Notes:** **Topic & focus** collapses into a 1-line summary once saved (and survives pre-call `idle -> start`), `#radar-tabs` filters **All / Context / Steer / Cards / Notes** with live counts, and **Add note** lets you record decisions, commitments, open questions (with `✓` resolve preserved across Auto-Radar ticks), and risks mid-call.
+- **Instant Lossless PT-BR ↔ EN Switching:** switching language re-localizes static chrome and already-rendered answers, badges, sources, consulted notes, topic cards, and Radar items live with zero reload.
+- **Pure-SVG Stage & Privacy Hardening:** choose diagram format (`Auto`, `Flow`, `Sequence`, `Table`, `Matrix`, `Phases`), expand/collapse multi-diagram rail cleanly, copy 2× PNG via strict CSP-safe `data:` URI + `canvas.toBlob`, isolate whole-Vault snippets strictly to local mode, and redact multi-line PEM private keys automatically before any remote call or agent handoff.
 
 ## What's New in v0.5.0 — Live Draft, Domain Spelling & Whole-Vault Search
 
@@ -94,18 +100,7 @@ Measured on an M5 Max with 12 fixed Portuguese clips (142 s of continuous speech
 - **Your whole Obsidian vault in live answers (opt-in, local model only).** Add `"vaultIndex": { "root": "~/Documents/Obsidian Vault" }` to `knowledge-sources.json`. Deixa keeps an on-disk SQLite FTS5 index (plus `nomic-embed-text` vectors from local Ollama when installed, built only outside meetings) and merges it with your curated notes. Searches take about 5 ms. Vault text never reaches DeepSeek mode, and typed text that repeats a vault note keeps the answer local.
 - **Calmer transcript in a narrow window** next to the call: the draft stays put, the final line firms up in place, and the speaker label goes above the text below 600 px.
 
-### Earlier 0.4.x Highlights (v0.4.0–v0.4.7)
-
-> **No more silently lost transcripts:** **Download minutes** now includes the full transcript, and only an action that actually takes the transcript out of the app counts as saved. **Copy minutes** and **Save decisions to KB** tell you they leave it out, and Deixa keeps warning you on quit.
->
-> **Automatic capture (off by default):** turn on **Automático / Automatic** once and Deixa starts transcribing when a call begins and stops when it ends. A call means one app using the microphone and playing sound at the same time. A new meeting no longer erases the previous one: it moves to **Earlier meetings**, in memory only.
->
-> **Better transcription:** speech is now cut at natural pauses instead of mid-word at 6 seconds, quiet voices are no longer dropped, and keyboard noise no longer turns into made-up text.
->
-> **Security fix — update if you use DeepSeek mode:** in v0.3.0–v0.4.0, text from a confidential note that you selected on screen could be sent to DeepSeek while remote mode was on. Local mode was not affected. Details in [SECURITY.md](SECURITY.md).
->
-> **Lighter meetings:** the local model now loads on first AI use instead of at capture start, and unloads after 10 idle minutes. Transcription alone no longer holds the ~8 GB model in memory. An optional **Light mode** switch uses a smaller model.
-
+## What Shipped in v0.4.0
 
 > **Highlights (`v0.4.0`):** full **English (`en`) & Portuguese (`pt-BR`)** UI, prompts, English grounding refusal detection (`NONE`/`No basis:`), exported minutes, and native macOS menus (auto-detected via `Locale.preferredLanguages` with live `EN / PT` toggle); **1-click Offline Sample Call** in RAM (try Transcript, `⌘K`, Radar, Topic Cards, cited answers, and pure-SVG diagrams in 10 seconds with **zero Ollama**); Apple Silicon **8/16/24 GB RAM guide** + [Ollama troubleshooting](docs/OLLAMA_TROUBLESHOOTING.md) (PR `#12`); `491` tests passing on Node 22 LTS & 26.
 
@@ -176,7 +171,7 @@ Download directly from:
 - **[GitHub Releases](https://github.com/paulopierrondi/deixa/releases)**
 - **[pierrondi.dev/downloads/deixa](https://pierrondi.dev/downloads/deixa)**
 
-Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Audio Recording when you first press **Start capture** (**Iniciar captura**) or turn on automatic capture.
+Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Audio Recording only when you press **Start capture** (**Iniciar captura**).
 
 > **10-second offline demo (zero Ollama needed):** open Deixa and click **Try sample call (offline, no Ollama needed)** to explore Transcript, `⌘K` search, Radar, Topic Cards, cited answers, Clean Window SVG diagrams, and Markdown export immediately in RAM.
 
@@ -196,7 +191,7 @@ Drag **Deixa.app** to `/Applications`, open it, and grant Microphone + Screen/Au
 | **16 GB** | Default `gemma4:12b-it-qat` (or **Light mode** under heavy browser load) | Full local copilot + Radar + Topic Cards + SVG diagrams | The model loads on first AI use and unloads after 10 idle minutes; one request at a time |
 | **24 GB+** | Default `gemma4:12b-it-qat` (two parallel requests while Radar is on) | Full local copilot + Radar running in parallel (~1.6–2.4 s first-chunk latency) | Full headroom for calls, IDE, Whisper Turbo, and Gemma 4 together |
 
-Deixa auto-detects **English (`en`)** and **Portuguese (`pt-BR`)** from macOS system language (`Locale.preferredLanguages`) and includes a live **`EN / PT`** switcher in the top bar (Whisper follows it: Portuguese is fixed with the Portuguese UI, `auto` with the English one).
+Deixa auto-detects **English (`en`)** and **Portuguese (`pt-BR`)** from macOS system language (`Locale.preferredLanguages`) and includes a live **`EN / PT`** switcher in the top bar (Whisper transcription stays on `auto`).
 
 ### Option C — Build & Run from Source
 
@@ -236,8 +231,7 @@ DEEPSEEK_API_KEY="your-key" ./scripts/set-keychain-deepseek.sh
 
 ## Privacy & Security Model
 
-- **Capture starts only by your choice:** automatic capture is **OFF** until you turn it on. If you do, Deixa remembers that choice on the next launch and records calls on its own, so tell the other participants. Automatic AI toggles start **OFF** on every launch.
-- **Muting yourself in the call app does not mute Deixa.** Press **Stop capture** to keep a side conversation out of the transcript.
+- **Capture starts when you say so:** automatic AI toggles start **OFF** on every launch. Automatic capture is **OFF** until you turn it on; after that the choice is remembered (`preferences.json`, a single on/off value), and Deixa starts when one app uses the microphone and plays sound at the same time, then stops when the call ends. The detector never reads audio. Earlier meetings stay in memory until you quit.
 - **Local-only default (zero egress):** by default (`provider: ollama` on `127.0.0.1`), audio, Whisper transcription, Apple Vision OCR, BM25 knowledge retrieval, and LLM answers stay strictly on your Mac — **no meeting content leaves loopback**.
 - **Ephemeral RAM-only meeting state — and every explicit disk write:** audio, transcripts, pasted screenshots, and visuals stay in memory and vanish when you reset the session or close the app. The **only** paths that write meeting-derived text to disk are explicit user actions:
   1. **Manual exports:** `Download minutes` (Markdown that includes the full transcript, saved via browser/WKWebView; `Copy minutes` puts the minutes on the clipboard without it, so the meeting still counts as unsaved) and `Save decisions to KB` (writes structured Markdown into your configured knowledge folder).
