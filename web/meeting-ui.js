@@ -346,15 +346,39 @@ export function kbEmptyView(state, { native = false } = {}) {
   };
 }
 
+function cleanOllamaModelUi(raw) {
+  const cleaned = String(raw ?? '').trim().replace(/[^A-Za-z0-9._:/-]/g, '').slice(0, 80);
+  return cleaned || 'gemma4:12b-it-qat';
+}
+
+function ollamaOutcomeMessage(errorCode, errorModel, { degraded = false } = {}) {
+  if (errorCode === 'ollama_unreachable') {
+    return degraded
+      ? 'Ollama local inacessível — mostrando o trecho literal da base. Abra o Ollama ou rode ollama serve no Terminal (transcrição Whisper e OCR seguem ativos).'
+      : 'Ollama local inacessível — abra o Ollama ou rode ollama serve no Terminal. Transcrição Whisper e OCR locais seguem ativos.';
+  }
+  if (errorCode === 'ollama_model_missing') {
+    const model = cleanOllamaModelUi(errorModel);
+    return degraded
+      ? `Modelo local ${model} não encontrado — mostrando o trecho literal da base. No Terminal, rode: ollama pull ${model} (transcrição Whisper e OCR seguem ativos).`
+      : `Modelo local ${model} não encontrado — no Terminal, rode: ollama pull ${model}. Transcrição Whisper e OCR locais seguem ativos.`;
+  }
+  return null;
+}
+
 /** Como a resposta termina na tela: ok, degradada (modelo fora do ar), tempo esgotado, cancelada ou erro. */
 export function answerOutcome(payload) {
   if (payload?.aborted) {
     if (payload.reason === 'timeout') return { tone: 'error', meta: 'demorou demais', message: 'A resposta demorou mais de 30 s.', retry: true };
-    if (payload.reason === 'error') return { tone: 'error', meta: 'erro', message: 'Não consegui gerar a resposta.', retry: true };
+    if (payload.reason === 'error') {
+      const hint = ollamaOutcomeMessage(payload.errorCode, payload.errorModel);
+      return { tone: 'error', meta: 'erro', message: hint ?? 'Não consegui gerar a resposta.', retry: true };
+    }
     return { tone: 'muted', meta: 'cancelado', message: null, retry: false };
   }
   if (payload?.degraded === 'provider') {
-    return { tone: 'warn', meta: null, message: 'Modelo indisponível — mostrando o trecho literal da base.', retry: true };
+    const hint = ollamaOutcomeMessage(payload.errorCode, payload.errorModel, { degraded: true });
+    return { tone: 'warn', meta: null, message: hint ?? 'Modelo indisponível — mostrando o trecho literal da base.', retry: true };
   }
   return { tone: 'ok', meta: null, message: null, retry: false };
 }

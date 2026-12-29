@@ -35,12 +35,13 @@ import { MeetingArchive, transcriptSection } from './archive.js';
 import { Preferences } from './preferences.js';
 import { EgressPolicy, endpoint, isTrustedLocal } from './policy.js';
 import { PRESETS, createProvider } from './providers/index.js';
+import { isOllamaProviderError } from './providers/openai-compatible.js';
 import { DualEngineProvider } from './providers/failover.js';
 import { MeetingSession, abortable } from './session.js';
 import { ECHO_DEFAULTS, isEcho } from './echo.js';
 import { HttpError } from './http-app.js';
 import { captureExitFailure, startFailure } from './failures.js';
-import { defaultLocale, isEnglish, msg, normalizeLocale } from './i18n.js';
+import { defaultLocale, isEnglish, msg, normalizeLocale, ollamaErrorMessage } from './i18n.js';
 import { buildDemoSession } from './demo-session.js';
 import { SummaryService } from './summary-service.js';
 import { evaluatePressure, lanePolicy, normalizeGovernorProfile, selectActiveModel, shouldUseExtractiveFastPath, taskBudget } from './resource-governor.js';
@@ -430,7 +431,7 @@ class MeetingRuntime extends EventEmitter {
     this.insights.on('briefing', card => { this.session.stats.briefings++; this.send('briefing', card); this.sendStatus(); });
     this.insights.on('error', error => { this.session.stats.insightErrors++; this.log(error?.message || msg(this.locale, 'insightUnavailable'), 'radar'); });
     this.steering.on('steer', payload => { this.send('steer', payload); this.sendStatus(); });
-    this.steering.on('error', () => { this.log(msg(this.locale, 'steerUnavailable'), 'radar'); });
+    this.steering.on('error', error => { this.log(ollamaErrorMessage(this.locale, error) || msg(this.locale, 'steerUnavailable'), 'radar'); });
   }
 
   /** Helper de captura caiu: permissão negada vira aviso persistente com atalho para os Ajustes. */
@@ -948,7 +949,8 @@ class MeetingRuntime extends EventEmitter {
       this.sendStatus();
       return { visual };
     } catch (error) {
-      throw new HttpError(502, error?.message || 'Não consegui gerar o diagrama.');
+      const hint = ollamaErrorMessage(this.locale, error);
+      throw new HttpError(502, hint || error?.message || 'Não consegui gerar o diagrama.');
     } finally {
       if (!this.engine.isRemoteActive() && this.trustedLocal) this.insights.resumeAfterAnswer();
     }
@@ -976,7 +978,10 @@ class MeetingRuntime extends EventEmitter {
   async steerNow(payload = {}) {
     const selection = this.resolveSelection(payload.selectedIds, payload.selectedText);
     const move = await this.maybeSteer({ selection, force: true });
-    if (!move) throw new HttpError(502, 'Não consegui sugerir um movimento agora. Tente com mais contexto ou tema.');
+    if (!move) {
+      const hint = ollamaErrorMessage(this.locale, this.steering.lastError);
+      throw new HttpError(502, hint || 'Não consegui sugerir um movimento agora. Tente com mais contexto ou tema.');
+    }
     return { move };
   }
 
@@ -1632,12 +1637,19 @@ class MeetingRuntime extends EventEmitter {
     const entry = segmentId ? this.session.transcript.find(item => item.id === segmentId) : null;
     const sourceText = String(text || entry?.text || '').trim();
     if (!sourceText) throw new HttpError(400, msg(this.locale, 'translateEmptyError'));
-    const result = await this.translator.translate({
-      text: sourceText,
-      targetLang,
-      sourceLang,
-      signal: this.session.controller.signal,
-    });
+    let result;
+    try {
+      result = await this.translator.translate({
+        text: sourceText,
+        targetLang,
+        sourceLang,
+        signal: this.session.controller.signal,
+      });
+    } catch (error) {
+      const hint = ollamaErrorMessage(this.locale, error);
+      if (hint) throw new HttpError(502, hint, error.code);
+      throw error;
+    }
     if (entry && epoch === this.session.epoch && sessionId === this.session.id && result.text && result.engine !== 'same_language') {
       this.send('transcript:translation', { sessionId, id: entry.id, ...result });
     }
@@ -1763,10 +1775,21 @@ class MeetingRuntime extends EventEmitter {
         usage: result.usage, engine: resolvedEngine, ...(result.intent ? { intent: result.intent } : {}),
         ...(result.fastPath ? { fastPath: true } : {}),
         ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}),
-        ...(result.degraded ? { degraded: result.degraded } : {}) });
+        ...(result.degraded ? { degraded: result.degraded } : {}),
+        ...(result.errorCode ? { errorCode: result.errorCode } : {}),
+        ...(result.errorModel ? { errorModel: result.errorModel } : {}) });
       void this.refreshPressure();
     } catch (error) {
-      if (started && epoch === this.session.epoch) this.send('answer:end', { id, aborted: true, reason: answerFailureReason(error, signal) });
+      if (started && epoch === this.session.epoch) {
+        const reason = answerFailureReason(error, signal);
+        const ollama = reason === 'error' && isOllamaProviderError(error);
+        this.send('answer:end', {
+          id,
+          aborted: true,
+          reason,
+          ...(ollama ? { errorCode: error.code, ...(error.model ? { errorModel: error.model } : {}) } : {}),
+        });
+      }
     } finally {
       releaseSummary();
       if (this.session.currentAnswer === controller) {
@@ -1788,7 +1811,10 @@ class MeetingRuntime extends EventEmitter {
       { force: true, localOnly: this.keepLocal({ typed: topic, selection: { free: selectedText } }) }); }
     finally { if (epoch === this.session.epoch) this.manualBrief = false; }
     // Sem cartão (modelo fora do ar, cancelado ou fila cheia): o cliente precisa saber para não apagar o assunto digitado.
-    if (!card) throw new HttpError(502, msg(this.locale, 'briefFailedError'), 'brief_failed');
+    if (!card) {
+      const hint = ollamaErrorMessage(this.locale, this.insights.lastBriefError);
+      throw new HttpError(502, hint || msg(this.locale, 'briefFailedError'), 'brief_failed');
+    }
     return { prepared: true };
   }
 }

@@ -381,18 +381,36 @@ export function formatAnswerWaitUi(seconds, modelState, ptLabel, locale) {
   return s < 1 ? step : `${step} ${s} s`;
 }
 
-export function formatAnswerOutcomeUi(outcome, locale) {
-  if (normalizeUiLocale(locale) !== 'en' || !outcome) return outcome;
-  const metaMap = { 'demorou demais': 'timed out', erro: 'error', cancelado: 'cancelled' };
+function translateAnswerOutcomeMsgEn(message) {
+  if (!message) return message;
   const msgMap = {
     'A resposta demorou mais de 30 s.': 'The answer took longer than 30 s.',
     'Não consegui gerar a resposta.': 'Could not generate an answer.',
     'Modelo indisponível — mostrando o trecho literal da base.': 'Model unavailable — showing literal note excerpt.',
+    'Ollama local inacessível — abra o Ollama ou rode ollama serve no Terminal. Transcrição Whisper e OCR locais seguem ativos.':
+      'Local Ollama is unreachable — open Ollama or run ollama serve in Terminal. Local Whisper transcription and OCR remain active.',
+    'Ollama local inacessível — mostrando o trecho literal da base. Abra o Ollama ou rode ollama serve no Terminal (transcrição Whisper e OCR seguem ativos).':
+      'Local Ollama is unreachable — showing literal note excerpt. Open Ollama or run ollama serve in Terminal (local Whisper transcription and OCR remain active).',
   };
+  if (msgMap[message]) return msgMap[message];
+  const degradedMissing = /^Modelo local ([A-Za-z0-9._:/-]+) não encontrado — mostrando o trecho literal da base\. No Terminal, rode: ollama pull \1 \(transcrição Whisper e OCR seguem ativos\)\.$/.exec(message);
+  if (degradedMissing) {
+    return `Local model ${degradedMissing[1]} was not found — showing literal note excerpt. In Terminal, run: ollama pull ${degradedMissing[1]} (local Whisper transcription and OCR remain active).`;
+  }
+  const directMissing = /^Modelo local ([A-Za-z0-9._:/-]+) não encontrado — no Terminal, rode: ollama pull \1\. Transcrição Whisper e OCR locais seguem ativos\.$/.exec(message);
+  if (directMissing) {
+    return `Local model ${directMissing[1]} was not found — in Terminal, run: ollama pull ${directMissing[1]}. Local Whisper transcription and OCR remain active.`;
+  }
+  return message;
+}
+
+export function formatAnswerOutcomeUi(outcome, locale) {
+  if (normalizeUiLocale(locale) !== 'en' || !outcome) return outcome;
+  const metaMap = { 'demorou demais': 'timed out', erro: 'error', cancelado: 'cancelled' };
   return {
     ...outcome,
     meta: outcome.meta ? (metaMap[outcome.meta] ?? outcome.meta) : outcome.meta,
-    message: outcome.message ? (msgMap[outcome.message] ?? outcome.message) : outcome.message,
+    message: translateAnswerOutcomeMsgEn(outcome.message),
   };
 }
 

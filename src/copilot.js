@@ -2,6 +2,7 @@ import { createProvider } from './providers/index.js';
 import { declinedAnswer, extractiveAnswer, groundClaim, numberSentences, onQuestion, selectedSentences } from './grounding.js';
 import { formatStableContext } from './session-context.js';
 import { isEnglish, msg } from './i18n.js';
+import { isOllamaProviderError } from './providers/openai-compatible.js';
 import { CLIENT_REPLY_SYSTEM_EN, CLIENT_REPLY_SYSTEM_PT, clientIntentHint } from './client-reply.js';
 
 export { onQuestion };
@@ -183,6 +184,8 @@ export class Copilot {
 
     let result;
     let degraded = null;
+    let errorCode = null;
+    let errorModel = null;
     try {
       // Buffer untrusted output; do not stream unsupported numbers to the user.
       let size = 0;
@@ -193,14 +196,26 @@ export class Copilot {
     } catch (error) {
       signal?.throwIfAborted();
       // Modelo fora do ar, ausente ou com erro: o trecho literal ainda vale, mas a tela precisa saber.
-      if (error?.message !== 'Resposta excedeu o limite.') degraded = 'provider';
+      if (error?.message !== 'Resposta excedeu o limite.') {
+        degraded = 'provider';
+        if (isOllamaProviderError(error)) {
+          errorCode = error.code;
+          errorModel = error.model ?? null;
+        }
+      }
       result = { text: '', usage: {} };
     }
     signal?.throwIfAborted();
     const answer = groundedAnswer(String(result.text).slice(0, 12000), numbered.sentences, snippets,
       { degraded, question, minOverlap: this.config.minOverlap ?? 2, locale });
     onDelta(answer.text);
-    return { ...answer, usage: result.usage, ...(degraded ? { degraded } : {}) };
+    return {
+      ...answer,
+      usage: result.usage,
+      ...(degraded ? { degraded } : {}),
+      ...(errorCode ? { errorCode } : {}),
+      ...(errorModel ? { errorModel } : {}),
+    };
   }
 }
 

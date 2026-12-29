@@ -7,6 +7,50 @@
  */
 import { EgressPolicy, networkSignal, boundedResponse } from '../policy.js';
 
+export const OLLAMA_UNREACHABLE_CODE = 'ollama_unreachable';
+export const OLLAMA_MODEL_MISSING_CODE = 'ollama_model_missing';
+
+export function sanitizeOllamaModel(raw, fallback = 'gemma4:12b-it-qat') {
+  const cleaned = String(raw ?? '').trim().replace(/[^A-Za-z0-9._:/-]/g, '').slice(0, 80);
+  return cleaned || fallback;
+}
+
+export function isOllamaProviderError(error) {
+  return error?.code === OLLAMA_UNREACHABLE_CODE || error?.code === OLLAMA_MODEL_MISSING_CODE;
+}
+
+function createOllamaError(code, message, model) {
+  const err = new Error(message);
+  err.code = code;
+  if (model) err.model = model;
+  return err;
+}
+
+function isConnRefused(error) {
+  if (!error || error?.name === 'AbortError' || error?.name === 'TimeoutError') return false;
+  const nodes = [
+    error,
+    error.cause,
+    ...(Array.isArray(error.cause?.errors) ? error.cause.errors : []),
+    ...(Array.isArray(error.errors) ? error.errors : []),
+  ].filter(Boolean);
+  return nodes.some(node => node.code === 'ECONNREFUSED' || node.errno === 'ECONNREFUSED' || /\bECONNREFUSED\b/.test(String(node.message ?? '')));
+}
+
+async function readErrorBody(response) {
+  try {
+    return (await response.text()).slice(0, 2048);
+  } catch {
+    return '';
+  }
+}
+
+function isOllamaModelMissingBody(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text || /\b(?:page|route|endpoint)\s+not\s+found\b/i.test(text)) return false;
+  return /model[_\s-]*not[_\s-]*found|\bmodel\b[\s\S]{0,120}\bnot\s+found\b|\bnot\s+found\b[\s\S]{0,120}\bmodel\b|\btry\s+pulling\b/i.test(text);
+}
+
 export class OpenAICompatibleProvider {
   constructor(config, { policy = new EgressPolicy(), fetchImpl = fetch } = {}) {
     this.config = config;
@@ -32,10 +76,7 @@ export class OpenAICompatibleProvider {
       signal,
     });
 
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`Provedor respondeu ${response.status}.`);
-    }
+    await this.#assertOk(response);
     return consumeChatStream(response.body, onDelta);
   }
 
@@ -60,10 +101,7 @@ export class OpenAICompatibleProvider {
       signal: options.signal,
       timeoutMs: options.timeoutMs,
     });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error(`Provedor respondeu ${response.status}.`);
-    }
+    await this.#assertOk(response);
     const payload = await response.json();
     return {
       text: payload.choices?.[0]?.message?.content ?? '',
@@ -75,7 +113,39 @@ export class OpenAICompatibleProvider {
   async request({ timeoutMs, ...options }) {
     const url = this.policy.assert('llm', `${this.config.baseUrl.replace(/\/$/, '')}/chat/completions`);
     if (url.protocol === 'http:' && this.config.apiKeyEnv) throw new Error('Credenciais remotas não podem ir para serviço local.');
-    return boundedResponse(await this.fetchImpl(url, { ...options, redirect: 'error', signal: networkSignal(options.signal, timeoutMs) }));
+    let rawResponse;
+    try {
+      rawResponse = await this.fetchImpl(url, { ...options, redirect: 'error', signal: networkSignal(options.signal, timeoutMs) });
+    } catch (error) {
+      if (this.config.provider === 'ollama' && isConnRefused(error)) {
+        const model = sanitizeOllamaModel(this.config.model);
+        throw createOllamaError(
+          OLLAMA_UNREACHABLE_CODE,
+          'Ollama local inacessível — abra o Ollama ou rode ollama serve no Terminal. Transcrição Whisper e OCR locais seguem ativos.',
+          model,
+        );
+      }
+      throw error;
+    }
+    return boundedResponse(rawResponse);
+  }
+
+  async #assertOk(response) {
+    if (response.ok) return;
+    if (this.config.provider === 'ollama' && response.status === 404) {
+      const detail = await readErrorBody(response);
+      if (isOllamaModelMissingBody(detail)) {
+        const model = sanitizeOllamaModel(this.config.model);
+        throw createOllamaError(
+          OLLAMA_MODEL_MISSING_CODE,
+          `Modelo local ${model} não encontrado — no Terminal, rode: ollama pull ${model}. Transcrição Whisper e OCR locais seguem ativos.`,
+          model,
+        );
+      }
+      throw new Error('Provedor respondeu 404.');
+    }
+    await response.body?.cancel?.();
+    throw new Error(`Provedor respondeu ${response.status}.`);
   }
 
   #body(prompt, options = {}) {

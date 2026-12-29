@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { groundClaim, meaningful, numberSentences, onQuestion, selectedSentences } from './grounding.js';
 import { formatStableContext } from './session-context.js';
 import { abortable } from './session.js';
-import { isEnglish, msg } from './i18n.js';
+import { isEnglish, msg, ollamaErrorMessage } from './i18n.js';
 
 // As falas vao numeradas (G1, G2...) e o modelo APONTA a fala; o Radar mostra a fala como foi
 // transcrita. Copiar frase literal descartava 67 de 67 itens com modelo local (AGE-5437, 0.2.5).
@@ -595,7 +595,8 @@ export class InsightEngine extends EventEmitter {
       if (!controller.signal.aborted && epoch === this.epoch) {
         this.consumedId = idAntes; // falha nao perde as falas: o proximo ciclo as reenvia
         this.consumedTrail = trailAntes;
-        this.emit('error', new Error(msg(this.getLocale(), 'insightUnavailable')));
+        const hint = ollamaErrorMessage(this.getLocale(), error);
+        this.emit('error', new Error(hint || msg(this.getLocale(), 'insightUnavailable')));
       }
     } finally {
       if (this.cycle === cycle) this.cycle = null;
@@ -626,6 +627,7 @@ export class InsightEngine extends EventEmitter {
   }
 
   async brief(topic, window = [], { force = false, localOnly = false } = {}) {
+    if (force) this.lastBriefError = null;
     if (this.controllers.size >= 3) return null;
     const epoch = this.epoch;
     const controller = new AbortController();
@@ -672,7 +674,9 @@ export class InsightEngine extends EventEmitter {
     } catch (error) {
       if (!controller.signal.aborted && epoch === this.epoch) {
         this.briefedKeys.delete(key);
-        this.emit('error', new Error(`Não consegui preparar este cartão (${topic.label}).`));
+        if (force) this.lastBriefError = error;
+        const hint = ollamaErrorMessage(this.getLocale(), error);
+        this.emit('error', new Error(hint || `Não consegui preparar este cartão (${topic.label}).`));
       }
       return null;
     } finally {

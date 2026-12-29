@@ -2,15 +2,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { defaultLocale, isEnglish, msg, normalizeLocale } from '../src/i18n.js';
+import { defaultLocale, isEnglish, msg, normalizeLocale, ollamaErrorMessage } from '../src/i18n.js';
 import { declinedAnswer, extractiveAnswer } from '../src/grounding.js';
 import { Copilot, buildActionPrompt, buildUserPrompt, groundedAnswer } from '../src/copilot.js';
-import { DECISION_CUE, buildBriefingPrompt, buildInsightPrompt } from '../src/insights.js';
+import { DECISION_CUE, InsightEngine, buildBriefingPrompt, buildInsightPrompt } from '../src/insights.js';
 import { buildSteerPrompt, parseSteer, steerSystem } from '../src/steering.js';
 import { VISUAL_SYSTEM_EN } from '../src/visuals.js';
 import { buildAnswersExport, buildMinutes, minutesFilename } from '../src/minutes.js';
+import { answerOutcome } from '../web/meeting-ui.js';
 import {
-  EN_SNIPPETS, formatAnswerPlaceholderUi, formatAutopilotUi, formatCollapseUi,
+  EN_SNIPPETS, formatAnswerOutcomeUi, formatAnswerPlaceholderUi, formatAutopilotUi, formatCollapseUi,
   formatContextSectionUi, formatEngineButtonUi, formatExportHintsUi, formatFooterUi, formatInsightGroupsUi,
   formatInsightsSummaryUi, formatKbEmptyUi, formatRadarMetaUi, formatRadarPlaceholdersUi, formatReadinessUi,
   formatResumeUi, formatSaveBaseUi, formatStatusUi, formatToggleUi, formatTranscriptEmptyUi, formatWhoUi,
@@ -136,4 +137,109 @@ test('web/i18n.js: formatadores EN puros e zero innerHTML', () => {
   assert.equal(formatReadinessUi({ label: 'Sem contexto', tone: 'cold' }, 'en').label, 'No context');
   assert.match(formatContextSectionUi({ mode: 'waiting', text: '' }, 'en').text, /matching excerpts appear here/);
   assert.equal(EN_SNIPPETS.copied, '✓ copied');
+});
+
+test('propagação end-to-end PT-BR e EN de ollama_unreachable e ollama_model_missing (Chat, Radar, Cartão e Diagrama)', async (t) => {
+  const { EventEmitter } = await import('node:events');
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { config } = await import('../src/config.js');
+  const { createRuntime } = await import('../src/runtime.js');
+  const { createProvider } = await import('../src/providers/index.js');
+
+  // 1) UI pura: answerOutcome + formatAnswerOutcomeUi (degradado e erro direto, PT-BR <-> EN)
+  const unreachDegradedPt = answerOutcome({ degraded: 'provider', errorCode: 'ollama_unreachable' });
+  assert.equal(unreachDegradedPt.tone, 'warn');
+  assert.match(unreachDegradedPt.message, /ollama serve/);
+  assert.match(unreachDegradedPt.message, /Whisper e OCR/);
+  const unreachDegradedEn = formatAnswerOutcomeUi(unreachDegradedPt, 'en');
+  assert.match(unreachDegradedEn.message, /Local Ollama is unreachable — showing literal note excerpt/);
+  assert.match(unreachDegradedEn.message, /ollama serve/);
+
+  const missingAbortedPt = answerOutcome({ aborted: true, reason: 'error', errorCode: 'ollama_model_missing', errorModel: 'gemma4:12b-it-qat' });
+  assert.equal(missingAbortedPt.tone, 'error');
+  assert.match(missingAbortedPt.message, /ollama pull gemma4:12b-it-qat/);
+  const missingAbortedEn = formatAnswerOutcomeUi(missingAbortedPt, 'en');
+  assert.match(missingAbortedEn.message, /Local model gemma4:12b-it-qat was not found — in Terminal, run: ollama pull gemma4:12b-it-qat/);
+  assert.match(missingAbortedEn.message, /Whisper transcription and OCR remain active/);
+
+  // 2) Copilot + InsightEngine + Runtime (ask degradado, askAction erro, brief 502 e generateVisual 502)
+  assert.match(ollamaErrorMessage('en', { code: 'ollama_unreachable' }), /open Ollama or run ollama serve/);
+  assert.match(ollamaErrorMessage('pt-BR', { code: 'ollama_model_missing', model: 'llama3.1:8b' }), /ollama pull llama3\.1:8b/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'deixa-ollama-hint-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'sla.md'), '# SLA\nO tempo de resposta garantido no contrato padrão é de quatro horas úteis.');
+
+  let mode = 'refused';
+  const fetchImpl = async () => {
+    if (mode === 'refused') {
+      const inner = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:11434'), { code: 'ECONNREFUSED' });
+      throw new TypeError('fetch failed', { cause: inner });
+    }
+    return new Response(JSON.stringify({ error: { message: "model 'gemma4:12b-it-qat' not found" } }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  const provider = createProvider({ provider: 'ollama', model: 'gemma4:12b-it-qat', maxTokens: 120 }, { fetchImpl });
+  const capture = Object.assign(new EventEmitter(), { start() {}, stop() {} });
+  const whisper = { async ensureRunning() { return { started: false }; }, async transcribe() { return ''; }, stop() {} };
+  const runtime = createRuntime(
+    { ...config, locale: 'en', knowledge: { ...config.knowledge, paths: [dir] }, copilot: { ...config.copilot, provider: 'ollama', model: 'gemma4:12b-it-qat' } },
+    { capture, whisper, provider },
+  );
+  t.after(() => runtime.close());
+
+  const events = [];
+  runtime.on('event', (event, data) => events.push({ event, data }));
+
+  // Extractive ask com nota na base -> degraded='provider' + errorCode='ollama_unreachable'
+  await runtime.ask('qual o tempo de resposta garantido no SLA?');
+  for (let i = 0; i < 10 && !events.some(e => e.event === 'answer:end'); i++) {
+    await new Promise(r => setTimeout(r, 10));
+  }
+  const firstEnd = events.find(e => e.event === 'answer:end');
+  assert.equal(firstEnd.data.degraded, 'provider');
+  assert.equal(firstEnd.data.errorCode, 'ollama_unreachable');
+
+  // Troca para 404 model missing: askAction ('summarize'), brief e generateVisual em EN
+  mode = 'missing';
+  events.length = 0;
+  await runtime.ask({ question: 'Summarize now', action: 'summarize' });
+  for (let i = 0; i < 10 && !events.some(e => e.event === 'answer:end'); i++) {
+    await new Promise(r => setTimeout(r, 10));
+  }
+  const secondEnd = events.find(e => e.event === 'answer:end');
+  assert.equal(secondEnd.data.aborted, true);
+  assert.equal(secondEnd.data.reason, 'error');
+  assert.equal(secondEnd.data.errorCode, 'ollama_model_missing');
+  assert.equal(secondEnd.data.errorModel, 'gemma4:12b-it-qat');
+
+  await assert.rejects(
+    runtime.brief('tempo de resposta SLA'),
+    (err) => err.status === 502 && err.code === 'brief_failed' && /ollama pull gemma4:12b-it-qat/.test(err.message),
+  );
+  await assert.rejects(
+    runtime.generateVisual({ prompt: 'Architecture flow' }),
+    (err) => err.status === 502 && /ollama pull gemma4:12b-it-qat/.test(err.message),
+  );
+  runtime.updateRadarContext({ theme: 'Architecture', goal: 'Align latency' });
+  await assert.rejects(
+    runtime.steerNow(),
+    (err) => err.status === 502 && /ollama pull gemma4:12b-it-qat/.test(err.message),
+  );
+  await assert.rejects(
+    runtime.translateText({ text: 'Bom dia, vamos revisar o contrato.', targetLang: 'en' }),
+    (err) => err.status === 502 && err.code === 'ollama_model_missing' && /ollama pull gemma4:12b-it-qat/.test(err.message),
+  );
+
+  // Radar InsightEngine também emite dica acionável localizada em vez de insightUnavailable genérico
+  const radarErrors = [];
+  const radar = new InsightEngine({ minSegments: 1, intervalMs: 1000, windowSegments: 5, kbSnippets: 2, maxTokens: 100, maxBriefingsPerCycle: 1 }, provider, { search: () => [] }, { getLocale: () => 'en' });
+  radar.on('error', err => radarErrors.push(err.message));
+  await radar.run([{ id: 's1', speaker: 'remote', text: 'We decided to keep everything local.' }]);
+  assert.equal(radarErrors.length, 1);
+  assert.match(radarErrors[0], /ollama pull gemma4:12b-it-qat/);
 });

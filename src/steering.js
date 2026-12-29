@@ -224,6 +224,7 @@ export class SteeringEngine extends EventEmitter {
   }
 
   async run({ state, context, window = [], selection = null, attachments = [], force = false, engine }) {
+    if (force) this.lastError = null;
     const sig = steerSignature(state, context, window.length);
     if (this.shouldSkip(sig, { window, selection, context, force })) return null;
 
@@ -251,7 +252,10 @@ export class SteeringEngine extends EventEmitter {
       this.recordMove(entry, sig, result.usage);
       return entry;
     } catch (error) {
-      if (!controller.signal.aborted && epoch === this.epoch) this.emit('error', error);
+      if (!controller.signal.aborted && epoch === this.epoch) {
+        if (force) this.lastError = error;
+        this.emit('error', error);
+      }
       return null;
     } finally {
       if (this.controller === controller) this.controller = null;

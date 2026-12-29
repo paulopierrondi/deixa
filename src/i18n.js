@@ -48,6 +48,8 @@ const BACKEND_MESSAGES = {
     lowMemorySuggestion: 'O Mac está com pouca memória. O Modo leve usa um modelo menor, com respostas menos precisas.',
     lightModeLocalOnly: 'O Modo leve só vale com o modelo local.',
     lightModeMissing: model => `O Modo leve precisa do modelo ${model}. No Terminal, rode: ollama pull ${model}`,
+    ollamaUnreachable: 'Ollama local inacessível — abra o Ollama ou rode ollama serve no Terminal. Transcrição Whisper e OCR locais seguem ativos.',
+    ollamaModelMissing: model => `Modelo local ${model} não encontrado — no Terminal, rode: ollama pull ${model}. Transcrição Whisper e OCR locais seguem ativos.`,
     briefFailedError: 'Não consegui preparar este cartão. Tente de novo.',
     insightUnavailable: 'Análise indisponível.',
     steerUnavailable: 'Não consegui atualizar o movimento de condução agora.',
@@ -82,6 +84,8 @@ const BACKEND_MESSAGES = {
     lowMemorySuggestion: 'Your Mac is low on memory. Light mode uses a smaller model with less accurate answers.',
     lightModeLocalOnly: 'Light mode only works with the local model.',
     lightModeMissing: model => `Light mode needs the ${model} model. In Terminal, run: ollama pull ${model}`,
+    ollamaUnreachable: 'Local Ollama is unreachable — open Ollama or run ollama serve in Terminal. Local Whisper transcription and OCR remain active.',
+    ollamaModelMissing: model => `Local model ${model} was not found — in Terminal, run: ollama pull ${model}. Local Whisper transcription and OCR remain active.`,
     briefFailedError: 'Could not prepare this topic card. Please try again.',
     insightUnavailable: 'Live analysis is temporarily unavailable.',
     steerUnavailable: 'Could not refresh the steering suggestion right now.',
@@ -107,4 +111,13 @@ export function msg(locale, key, ...args) {
   const table = isEnglish(locale) ? BACKEND_MESSAGES.en : BACKEND_MESSAGES['pt-BR'];
   const entry = table[key] ?? BACKEND_MESSAGES['pt-BR'][key] ?? '';
   return typeof entry === 'function' ? entry(...args) : entry;
+}
+
+export function ollamaErrorMessage(locale, error) {
+  if (error?.code === 'ollama_unreachable') return msg(locale, 'ollamaUnreachable');
+  if (error?.code === 'ollama_model_missing') {
+    const clean = String(error.model ?? '').trim().replace(/[^A-Za-z0-9._:/-]/g, '').slice(0, 80) || 'gemma4:12b-it-qat';
+    return msg(locale, 'ollamaModelMissing', clean);
+  }
+  return null;
 }
